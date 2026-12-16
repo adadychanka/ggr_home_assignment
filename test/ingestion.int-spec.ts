@@ -3,6 +3,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import type { StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import { Pool } from 'pg';
+import * as events from '../src/ingestion/events';
 import { BETS_EXCHANGE, dlqName, QUEUES, ROUTING_KEYS } from '../src/messaging/topology';
 import { ScoringService } from '../src/scoring/scoring.service';
 import { type StartedPostgres, startPostgres, startRabbit } from './support/containers';
@@ -100,9 +101,18 @@ describe('Ingestion of bet.settled', () => {
   });
 
   it('settles a valid event and acks it', async () => {
+    // The settled consumer runs on the default channel: watch its ack (queue stats lag behind).
+    const ack = jest.spyOn(amqp().channel, 'ack');
     const e = event();
     await publishSettled(e);
     await waitFor(async () => ((await betExists(e.betId)) ? true : undefined), 'the bet row');
+    await waitFor(
+      () =>
+        Promise.resolve(
+          ack.mock.calls.some(([msg]) => msg.content.toString().includes(e.betId)) || undefined,
+        ),
+      'the ack of the settled message',
+    );
     expect(await messageCount(QUEUES.settled)).toBe(0);
     expect(await messageCount(dlqName(QUEUES.settled))).toBe(0);
   });
@@ -136,6 +146,20 @@ describe('Ingestion of bet.settled', () => {
     // A requeue would call settle again and store the bet.
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(settle).toHaveBeenCalledTimes(1);
+    expect(await betExists(e.betId)).toBe(false);
+  });
+
+  it('dead-letters an error thrown out of the handler, without requeue', async () => {
+    // Bypasses the handler's own catch: only the module's defaultSubscribeErrorBehavior decides here.
+    const decode = jest.spyOn(events, 'decodeSettled').mockImplementationOnce(() => {
+      throw new Error('bug in the handler');
+    });
+    const e = event();
+    await publishSettled(e);
+    expect(JSON.parse(await takeDeadLetter())).toMatchObject({ betId: e.betId });
+    // A requeue would decode again (the mock is one-off) and store the bet.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(decode).toHaveBeenCalledTimes(1);
     expect(await betExists(e.betId)).toBe(false);
   });
 

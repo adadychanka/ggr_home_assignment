@@ -164,10 +164,15 @@ describe('ScoringService.settle', () => {
   it('bumps player updated_at on a new win', async () => {
     const playerId = uniq('p');
     await scoring().settle(bet({ playerId }));
-    const first = (await playerRow(playerId))?.updated_at;
+    // pg returns Date with milliseconds only: backdate instead of racing the clock.
+    await db().query(
+      "UPDATE player_scores SET updated_at = now() - interval '1 minute' WHERE player_id = $1",
+      [playerId],
+    );
+    const before = (await playerRow(playerId))?.updated_at;
     await scoring().settle(bet({ playerId }));
-    const second = (await playerRow(playerId))?.updated_at;
-    expect(second?.getTime()).toBeGreaterThan(first?.getTime() ?? Infinity);
+    const after = (await playerRow(playerId))?.updated_at;
+    expect(after?.getTime()).toBeGreaterThan(before?.getTime() ?? Infinity);
   });
 
   it('settles one betId sent 20 times in parallel exactly once', async () => {

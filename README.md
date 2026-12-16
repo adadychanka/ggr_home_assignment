@@ -1,0 +1,59 @@
+# Турнир на ставках
+
+## Задание
+
+Сервис «Турнир на ставках» на NestJS + PostgreSQL + RabbitMQ.
+
+1) Очки начисляются по событиям bet.settled из очереди: 1 очко за каждый 1 USD выигранной ставки. Валюты конвертируются по курсу из конфига. Ставку может отменить событие bet.rollback.
+2) Схема событий: { betId, playerId, currency, stake, winAmount, settledAt }. Продюсер для проверки пишешь сам.
+3) Эндпоинт лидерборда: топ-100 и позиция игрока из заголовка X-Player-Id.
+
+Что сдать:
+1) Репозиторий с кодом, README, AGENTS.md.
+2) DECISIONS.md: какие вопросы возникли, что решил и почему.
+
+Решения — в [DECISIONS.md](DECISIONS.md), остальное — в [docs/](docs/).
+
+## Запуск
+
+Нужен только Docker (с Compose v2).
+
+```bash
+docker compose up --build
+```
+
+Поднимутся три контейнера: `postgres`, `rabbitmq`, `app`. Миграции применяются при старте `app`.
+
+| Что | Адрес |
+|---|---|
+| Сервис | http://localhost:3000 |
+| Проверка | `curl localhost:3000/health` → `{"status":"ok"}` |
+| RabbitMQ UI | http://localhost:15672, логин `guest` / `guest` |
+
+Остановить и удалить данные:
+
+```bash
+docker compose down -v
+```
+
+Порты 3000, 5432, 5672 и 15672 должны быть свободны.
+
+## Локальная разработка
+
+Нужны Node 24 и Docker.
+
+```bash
+npm ci
+cp .env.example .env
+docker compose up -d postgres rabbitmq
+npm run start:dev
+```
+
+| Команда | Что делает |
+|---|---|
+| `npm test` | Все тесты. Интеграционные сами поднимают Postgres и RabbitMQ через Testcontainers, нужен Docker |
+| `npm run test:unit` | Только юнит-тесты |
+| `npm run test:int` | Только интеграционные |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | Проверка типов |
+| `npm run db:generate` | SQL-миграция из `src/db/schema.ts` в `drizzle/` |

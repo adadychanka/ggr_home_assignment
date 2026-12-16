@@ -1,0 +1,59 @@
+{
+  "name": "bet-tournament",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bet tournament service: consumes bet.settled / bet.rollback, awards points, serves leaderboard",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "nest build",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:prod": "node dist/main.js",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node dist/db/migrate.js",
+    "lint": "eslint \"{src,test}/**/*.ts\"",
+    "format": "prettier --write \"{src,test}/**/*.ts\"",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js",
+    "test:unit": "npm test -- --selectProjects unit",
+    "test:int": "npm test -- --selectProjects integration"
+  },
+  "dependencies": {
+    "@golevelup/nestjs-rabbitmq": "^9.3.0",
+    "@nestjs/common": "^12.7.2",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.7.2",
+    "@nestjs/platform-fastify": "^12.7.2",
+    "decimal.js": "^10.6.0",
+    "drizzle-orm": "0.45.4",
+    "nestjs-pino": "^5.3.2",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
+    "pino-http": "^11.0.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@nestjs/cli": "^12.0.15",
+    "@nestjs/testing": "^12.7.2",
+    "@testcontainers/postgresql": "^12.2.3",
+    "@testcontainers/rabbitmq": "^12.2.3",
+    "@types/amqplib": "^0.10.8",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "0.31.11",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.0",
+    "jest": "^30.5.2",
+    "prettier": "^3.10.3",
+    "ts-jest": "^29.4.15",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0"
+  }
+}

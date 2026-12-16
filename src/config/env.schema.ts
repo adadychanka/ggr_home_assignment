@@ -1,0 +1,60 @@
+import Decimal from 'decimal.js';
+import { z } from 'zod';
+
+/** Plain positive decimal, no exponent or comma: "1.08", "100000". See DECISIONS.md #8. */
+const DECIMAL_RE = /^\d+(\.\d+)?$/;
+
+const currencyRates = z
+  .string()
+  .transform((raw, ctx) => {
+    try {
+      return JSON.parse(raw) as unknown;
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'must be a JSON object' });
+      return z.NEVER;
+    }
+  })
+  .pipe(z.record(z.string(), z.string()))
+  .transform((rates, ctx) => {
+    const result = new Map<string, Decimal>();
+    for (const [rawCode, rawRate] of Object.entries(rates)) {
+      const code = rawCode.toUpperCase();
+      if (code === 'USD') {
+        ctx.addIssue({ code: 'custom', message: 'USD is always 1, do not set it' });
+        continue;
+      }
+      if (!DECIMAL_RE.test(rawRate) || new Decimal(rawRate).lte(0)) {
+        ctx.addIssue({ code: 'custom', message: `rate for ${code} must be a positive decimal` });
+        continue;
+      }
+      result.set(code, new Decimal(rawRate));
+    }
+    result.set('USD', new Decimal(1));
+    return result;
+  });
+
+export const envSchema = z
+  .object({
+    PORT: z.coerce.number().int().positive().default(3000),
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    DATABASE_URL: z.url(),
+    RABBITMQ_URL: z.url(),
+    TOURNAMENT_STARTS_AT: z.iso.datetime({ offset: true }).transform((s) => new Date(s)),
+    TOURNAMENT_ENDS_AT: z.iso.datetime({ offset: true }).transform((s) => new Date(s)),
+    CURRENCY_RATES: currencyRates,
+  })
+  .refine((env) => env.TOURNAMENT_STARTS_AT < env.TOURNAMENT_ENDS_AT, {
+    message: 'TOURNAMENT_STARTS_AT must be before TOURNAMENT_ENDS_AT',
+    path: ['TOURNAMENT_ENDS_AT'],
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Used by ConfigModule: fail fast on bad config (DECISIONS.md #2, #7). */
+export function validateEnv(raw: Record<string, unknown>): Env {
+  const parsed = envSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(`Invalid config:\n${z.prettifyError(parsed.error)}`);
+  }
+  return parsed.data;
+}

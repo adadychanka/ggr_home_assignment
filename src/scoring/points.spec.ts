@@ -19,6 +19,13 @@ describe('computePoints', () => {
     );
   });
 
+  it('does not round a 40-digit amount', () => {
+    // decimal.js keeps 20 significant digits by default: DECISIONS.md #9 needs the exact product.
+    expect(computePoints(d('9'.repeat(40)), d('1.08'), inside, window).toFixed()).toBe(
+      '10799999999999999999999999999999999999998.92',
+    );
+  });
+
   it('counts settledAt equal to startsAt', () => {
     expect(computePoints(d('10'), d('1'), window.startsAt, window).toString()).toBe('10');
   });

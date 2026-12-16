@@ -1,0 +1,37 @@
+...@_c4
+direction: right
+
+mq: "RabbitMQ\n[Container]" {class: queue}
+player: "Игрок / фронтенд\n[Person]" {class: person}
+db: "PostgreSQL\n[Container]" {class: db}
+
+app: "tournament-service [Container: NestJS]" {
+  class: boundary
+  ingestion: "ingestion" {
+    class: module
+    settled: "SettledConsumer\n[Component]\n\nОчередь bet-settled,\nzod, ack/nack" {class: component}
+    rollback: "RollbackConsumer\n[Component]\n\nОчередь bet-rollback,\nzod, ack/nack" {class: component}
+  }
+  scoring: "scoring" {
+    class: module
+    service: "ScoringService\n[Component]\n\nSettled / rollback\nв одной транзакции" {class: component}
+    fx: "CurrencyConverter\n[Component]\n\nКурс из конфига,\ndecimal.js" {class: component}
+  }
+  leaderboard: "leaderboard" {
+    class: module
+    job: "SnapshotJob\n[Component]\n\nРаз в секунду\nчитает рейтинг" {class: component}
+    snapshot: "LeaderboardSnapshot\n[Component]\n\nТоп-100 и места\nв памяти" {class: component}
+    ctrl: "LeaderboardController\n[Component]\n\nGET /leaderboard" {class: component}
+  }
+}
+
+mq -> app.ingestion.settled: "bet.settled"
+mq -> app.ingestion.rollback: "bet.rollback"
+app.ingestion.settled -> app.scoring.service
+app.ingestion.rollback -> app.scoring.service
+app.scoring.service -> app.scoring.fx: "в USD"
+app.scoring.service -> db: "запись"
+app.leaderboard.job -> db: "читает раз в 1 с"
+app.leaderboard.job -> app.leaderboard.snapshot: "заменяет"
+player -> app.leaderboard.ctrl: "HTTP"
+app.leaderboard.ctrl -> app.leaderboard.snapshot: "читает"

@@ -1,0 +1,41 @@
+# Общие стили C4. Подключается через ...@_c4
+vars: {
+  d2-config: {
+    layout-engine: elk
+    theme: 303
+    pad: 40
+  }
+}
+
+classes: {
+  person: {
+    shape: c4-person
+    style: {fill: "#08427b"; stroke: "#052e56"; font-color: "#ffffff"}
+  }
+  system: {
+    style: {fill: "#1168bd"; stroke: "#0b4884"; font-color: "#ffffff"; border-radius: 8}
+  }
+  external: {
+    style: {fill: "#999999"; stroke: "#6b6b6b"; font-color: "#ffffff"; border-radius: 8}
+  }
+  container: {
+    style: {fill: "#438dd5"; stroke: "#2e6295"; font-color: "#ffffff"; border-radius: 8}
+  }
+  queue: {
+    shape: queue
+    style: {fill: "#438dd5"; stroke: "#2e6295"; font-color: "#ffffff"}
+  }
+  db: {
+    shape: cylinder
+    style: {fill: "#438dd5"; stroke: "#2e6295"; font-color: "#ffffff"}
+  }
+  component: {
+    style: {fill: "#85bbf0"; stroke: "#5d82a8"; font-color: "#000000"; border-radius: 8}
+  }
+  boundary: {
+    style: {fill: transparent; stroke: "#444444"; stroke-dash: 4; font-color: "#444444"}
+  }
+  module: {
+    style: {fill: "#f5f9fd"; stroke: "#5d82a8"; stroke-dash: 2; font-color: "#2e6295"}
+  }
+}

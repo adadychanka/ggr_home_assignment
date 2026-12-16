@@ -1,0 +1,9 @@
+...@_c4
+direction: right
+
+platform: "Беттинг-платформа\n[Software System]\n\nРассчитывает и отменяет ставки,\nпубликует события" {class: external}
+tournament: "Турнир на ставках\n[Software System]\n\nНачисляет очки за выигрыши,\nстроит лидерборд" {class: system}
+player: "Игрок / фронтенд\n[Person]\n\nСмотрит топ-100 и своё место" {class: person}
+
+platform -> tournament: "bet.settled, bet.rollback\n[AMQP]"
+player -> tournament: "GET /leaderboard\n[HTTP, X-Player-Id]"

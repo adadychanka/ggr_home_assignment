@@ -1,0 +1,17 @@
+...@_c4
+direction: right
+
+platform: "Беттинг-платформа\n[Software System]\n\nВ тестовом: producer.ts" {class: external}
+player: "Игрок / фронтенд\n[Person]" {class: person}
+
+sys: "Турнир на ставках [Software System]" {
+  class: boundary
+  mq: "RabbitMQ\n[Container: exchange bets, topic]\n\nОчереди settled, rollback,\nповторы, DLQ" {class: queue}
+  app: "tournament-service\n[Container: NestJS 12, Fastify]\n\nКонсьюмер событий + HTTP API" {class: container}
+  db: "PostgreSQL\n[Container: numeric, индексы]\n\nСтавки, журнал проводок,\nочки игроков" {class: db}
+}
+
+platform -> sys.mq: "AMQP"
+sys.mq -> sys.app: "Доставляет\n[AMQP]"
+sys.app -> sys.db: "SQL"
+player -> sys.app: "GET /leaderboard\n[HTTP]"

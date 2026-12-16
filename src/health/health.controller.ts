@@ -1,25 +1,22 @@
-/* eslint-disable no-restricted-imports -- legacy /health: iteration 1 replaces it with /health/live and /health/ready (DECISIONS.md #18, docs/roadmap.md) */
-import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
-import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
-import { DB, type Db } from '../db/db.module';
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { SnapshotStore } from '../leaderboard/snapshot';
 
+/** DECISIONS.md #18: no database or RabbitMQ checks, status only, no details (#19). */
 @Controller('health')
 export class HealthController {
-  constructor(
-    @Inject(DB) private readonly db: Db,
-    private readonly amqp: AmqpConnection,
-  ) {}
+  constructor(private readonly snapshots: SnapshotStore) {}
 
-  @Get()
-  async check(): Promise<{ status: 'ok' }> {
-    try {
-      await this.db.execute(sql`select 1`);
-    } catch {
-      throw new ServiceUnavailableException('postgres unavailable');
-    }
-    if (!this.amqp.connected) {
-      throw new ServiceUnavailableException('rabbitmq unavailable');
+  /** The process answers. */
+  @Get('live')
+  live(): { status: 'ok' } {
+    return { status: 'ok' };
+  }
+
+  /** Ready once the first leaderboard snapshot is built; a later database outage does not change it. */
+  @Get('ready')
+  ready(): { status: 'ok' } {
+    if (!this.snapshots.current()) {
+      throw new ServiceUnavailableException();
     }
     return { status: 'ok' };
   }

@@ -27,7 +27,9 @@ docker compose up --build
 | Что | Адрес |
 |---|---|
 | Сервис | http://localhost:3000 |
-| Проверка | `curl localhost:3000/health` → `{"status":"ok"}` |
+| Лидерборд | `curl -H 'X-Player-Id: p1' localhost:3000/leaderboard` |
+| Процесс жив | `curl localhost:3000/health/live` → `{"status":"ok"}` |
+| Готов к трафику | `curl localhost:3000/health/ready` → `{"status":"ok"}` после первого снимка лидерборда, до него 503 |
 | RabbitMQ UI | http://localhost:15672, логин `guest` / `guest` |
 
 Остановить и удалить данные:

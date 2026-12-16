@@ -1,13 +1,14 @@
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { RabbitMQContainer, type StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
+import type { StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import { dlqName, QUEUES } from '../src/messaging/topology';
+import { type StartedPostgres, startPostgres, startRabbit } from './support/containers';
+import { waitFor } from './support/wait';
 
 describe('App (smoke)', () => {
   // Undefined until beforeAll succeeds: afterAll must not fail on a half-started setup.
-  let pg: StartedPostgreSqlContainer | undefined;
+  let pg: StartedPostgres | undefined;
   let rabbit: StartedRabbitMQContainer | undefined;
   let app: NestFastifyApplication | undefined;
 
@@ -17,12 +18,9 @@ describe('App (smoke)', () => {
   };
 
   beforeAll(async () => {
-    [pg, rabbit] = await Promise.all([
-      new PostgreSqlContainer('postgres:18-alpine').start(),
-      new RabbitMQContainer('rabbitmq:4-management-alpine').start(),
-    ]);
+    [pg, rabbit] = await Promise.all([startPostgres(), startRabbit()]);
 
-    process.env.DATABASE_URL = pg.getConnectionUri();
+    process.env.DATABASE_URL = pg.url;
     process.env.RABBITMQ_URL = rabbit.getAmqpUrl();
     process.env.TOURNAMENT_STARTS_AT = '2026-01-01T00:00:00Z';
     process.env.TOURNAMENT_ENDS_AT = '2028-01-01T00:00:00Z';
@@ -39,13 +37,26 @@ describe('App (smoke)', () => {
 
   afterAll(async () => {
     await app?.close();
-    await Promise.all([pg?.stop(), rabbit?.stop()]);
+    await Promise.all([pg?.container.stop(), rabbit?.stop()]);
   });
 
-  it('GET /health returns ok', async () => {
-    const res = await getApp().inject({ method: 'GET', url: '/health' });
+  it('GET /health/live returns ok', async () => {
+    const res = await getApp().inject({ method: 'GET', url: '/health/live' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'ok' });
+  });
+
+  it('GET /health/ready returns ok once the first snapshot is built', async () => {
+    const status = await waitFor(async () => {
+      const res = await getApp().inject({ method: 'GET', url: '/health/ready' });
+      return res.statusCode === 200 ? res.json<unknown>() : undefined;
+    }, 'readiness');
+    expect(status).toEqual({ status: 'ok' });
+  });
+
+  it('GET /health returns 404', async () => {
+    const res = await getApp().inject({ method: 'GET', url: '/health' });
+    expect(res.statusCode).toBe(404);
   });
 
   it('declares main queues and DLQs', async () => {

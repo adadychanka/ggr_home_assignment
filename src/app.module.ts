@@ -4,7 +4,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { type Env, validateEnv } from './config/env.schema';
 import { DbModule } from './db/db.module';
-import { HealthController } from './health/health.controller';
+import { HealthModule } from './health/health.module';
 import { IngestionModule } from './ingestion/ingestion.module';
 import { LeaderboardModule } from './leaderboard/leaderboard.module';
 import { MessagingModule } from './messaging/messaging.module';
@@ -17,10 +17,13 @@ import { MessagingModule } from './messaging/messaging.module';
       useFactory: (config: ConfigService<Env, true>) => ({
         pinoHttp: {
           level: config.get('LOG_LEVEL', { infer: true }),
-          // Docker healthcheck hits /health every few seconds: keep it out of logs.
+          // Docker healthcheck and orchestrator probes hit /health/* every few seconds: keep them out of logs.
           // Fastify middleware rewrites req.url, the real path is in originalUrl.
           autoLogging: {
-            ignore: (req) => 'originalUrl' in req && req.originalUrl === '/health',
+            ignore: (req) =>
+              'originalUrl' in req &&
+              typeof req.originalUrl === 'string' &&
+              req.originalUrl.startsWith('/health/'),
           },
         },
       }),
@@ -31,7 +34,7 @@ import { MessagingModule } from './messaging/messaging.module';
     // Drives the leaderboard snapshot timer (DECISIONS.md #3).
     ScheduleModule.forRoot(),
     LeaderboardModule,
+    HealthModule,
   ],
-  controllers: [HealthController],
 })
 export class AppModule {}

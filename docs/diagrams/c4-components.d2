@@ -17,6 +17,10 @@ app: "tournament-service [Container: NestJS]" {
     service: "ScoringService\n[Component]\n\nSettled / rollback\nв одной транзакции" {class: component}
     fx: "CurrencyConverter\n[Component]\n\nКурс из конфига,\ndecimal.js" {class: component}
   }
+  health: "health" {
+    class: module
+    ctrl: "HealthController\n[Component]\n\n/health/live,\n/health/ready" {class: component}
+  }
   leaderboard: "leaderboard" {
     class: module
     job: "SnapshotJob\n[Component]\n\nРаз в секунду\nчитает рейтинг" {class: component}
@@ -25,8 +29,8 @@ app: "tournament-service [Container: NestJS]" {
   }
 }
 
-mq -> app.ingestion.settled: "bet.settled"
-mq -> app.ingestion.rollback: "bet.rollback"
+mq <-> app.ingestion.settled: "bet.settled\nкопия в .retry"
+mq <-> app.ingestion.rollback: "bet.rollback\nкопия в .retry"
 app.ingestion.settled -> app.scoring.service
 app.ingestion.rollback -> app.scoring.service
 app.scoring.service -> app.scoring.fx: "в USD"
@@ -35,3 +39,4 @@ app.leaderboard.job -> db: "читает раз в 1 с"
 app.leaderboard.job -> app.leaderboard.snapshot: "заменяет"
 player -> app.leaderboard.ctrl: "HTTP"
 app.leaderboard.ctrl -> app.leaderboard.snapshot: "читает"
+app.health.ctrl -> app.leaderboard.snapshot: "снимок собран?"

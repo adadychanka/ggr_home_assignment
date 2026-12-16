@@ -102,6 +102,6 @@ erDiagram
 | `bets (bet_id)`, PK | Дедупликация и блокировка строки ставки |
 | `score_entries (bet_id, kind)`, unique | Не больше одного начисления и одной отмены на ставку. Вторая защита от дублей |
 | `player_scores (player_id)`, PK | Атомарный upsert очков |
-| `player_scores (points DESC, updated_at ASC, player_id ASC)` | Снимок читается в готовом порядке рейтинга (Р6) |
+| `player_scores (points DESC, updated_at ASC, player_id ASC) WHERE points > 0` | Снимок читается в готовом порядке рейтинга (Р6). Частичный: снимок берёт только игроков с очками больше 0 (Р13) |
 
 Индекс `score_entries (player_id, created_at)` для истории очков игрока в V1 не нужен: такого запроса нет. Это прод-шаг (Р15).

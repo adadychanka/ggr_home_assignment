@@ -10,6 +10,7 @@
 |---|---|
 | `DECISIONS.md` | Все решения и причины. На них ссылаются как «Р5» или `DECISIONS.md #5` |
 | `docs/tech-design.md` | Модули, топология RabbitMQ, потоки settled/rollback/лидерборда, инварианты |
+| `docs/flows.md` | Основные потоки простым языком, на примерах |
 | `docs/data-model.md` | Таблицы, поля, индексы |
 | `docs/tech-stack.md` | Почему выбрана каждая библиотека |
 
@@ -22,7 +23,7 @@ npm ci                     # зависимости
 npm run start:dev          # сервис локально; нужны `docker compose up -d postgres rabbitmq` и .env из .env.example
 npm run typecheck          # tsc --noEmit
 npm run lint               # ESLint
-npm run format             # Prettier
+npx prettier --write <файлы>  # Prettier, только свои файлы. `npm run format` трогает весь src и test — не запускай
 npm run test:unit          # src/**/*.spec.ts, без Docker
 npm run test:int           # test/**/*.int-spec.ts, Testcontainers, нужен Docker
 npm test                   # всё
@@ -34,8 +35,9 @@ docker compose up --build  # всё окружение
 
 1. `npm run typecheck` — без ошибок.
 2. `npm run lint` — без ошибок.
-3. `npm run test:unit` — зелёный.
-4. Менял `src/db`, обработку событий, scoring или лидерборд — ещё `npm run test:int`.
+3. `npx prettier --check <свои файлы>` — без замечаний.
+4. `npm run test:unit` — зелёный.
+5. Менял `src/db`, обработку событий, scoring или лидерборд — ещё `npm run test:int`.
 
 Сообщай результат как есть. Тест падает — покажи вывод. Шаг не запускал — так и скажи.
 
@@ -43,7 +45,8 @@ docker compose up --build  # всё окружение
 
 - Делай только то, о чём просили. Не рефактори соседний код, не переименовывай, не переформатируй чужие файлы.
 - Нашёл проблему вне задачи — опиши её в ответе, но не чини.
-- Новая зависимость — только после согласия. Потом добавь строку в `docs/tech-stack.md`.
+- Библиотеки из `docs/tech-stack.md` уже согласованы: ставь их без вопроса.
+- Любая другая новая зависимость — только после согласия. Потом добавь строку в `docs/tech-stack.md`.
 - Не меняй схемы событий:
   - settled: `{ betId, playerId, currency, stake, winAmount, settledAt }` — задана условием;
   - rollback: `{ betId, rolledBackAt }` — Р5.
@@ -53,10 +56,13 @@ docker compose up --build  # всё окружение
 
 IMPORTANT: деньги и очки — только `decimal.js` в коде и `numeric` в Postgres. Никогда `number`, `parseFloat`, `Number()`, `float`, `double` (Р9).
 
+- Drizzle: `numeric` без `mode: 'number'` и `mode: 'bigint'`. Значение приходит строкой, из неё сразу `new Decimal(...)`.
+- Очки в API: `points.toFixed(2, Decimal.ROUND_DOWN)`. По умолчанию decimal.js округляет `ROUND_HALF_UP`, это нарушит Р9.
+
 1. Суммы в событиях — строки по `^\d+(\.\d+)?$`. Число JSON или `"1e5"` — невалидное событие (Р8).
 2. Ключ идемпотентности — `betId`. На ставку не больше одной проводки `settle` и одной `rollback` (Р4, Р15).
 3. `score_entries` только дописывается: никаких `UPDATE` и `DELETE` (Р15).
-4. `bets`, `score_entries`, `player_scores` меняются в одной транзакции. Ack — только после коммита.
+4. `bets`, `score_entries`, `player_scores` меняются в одной транзакции. Ack — только после коммита или после подтверждённой публикации копии в `.retry` (Р16).
 5. Очки игрока меняются атомарно: `points = points + $1`. Не читай, не считай в коде, не записывай обратно.
 6. Rollback вычитает сохранённые `bets.points`. Не пересчитывай по текущему курсу (Р12).
 7. Rollback раньше settled оставляет отметку. Settled после отметки пишется с 0 очков (Р5).
@@ -64,8 +70,10 @@ IMPORTANT: деньги и очки — только `decimal.js` в коде и
 9. Порядок рейтинга: `points DESC, updated_at ASC, player_id ASC`. В рейтинге только `points > 0` (Р6, Р13).
 10. Сообщения RabbitMQ:
     - невалидное событие или неизвестная валюта → `nack` без requeue → DLQ (Р7, Р8);
-    - ошибка БД → копия в `.retry`, ack после подтверждения публикации (Р16);
-    - мгновенный `nack` с requeue запрещён.
+    - временная ошибка: обрыв связи, таймаут, конфликт транзакций → копия в `.retry`, ack после подтверждения публикации (Р16, Р20);
+    - постоянная ошибка БД или ошибка в коде → `nack` без requeue → DLQ (Р20);
+    - мгновенный `nack` с requeue запрещён;
+    - все очереди quorum, dead-lettering at-least-once (Р21).
 
 ## Безопасность (Р19)
 
@@ -82,6 +90,10 @@ IMPORTANT: деньги и очки — только `decimal.js` в коде и
 | `ingestion` | Подписка, `zod`-валидация, вызов `scoring`, ack/nack/retry | Правила начисления, SQL |
 | `leaderboard` | Снимок раз в секунду (`@Interval`), контроллер | `scoring` |
 | `config` | Env через `zod`, сервис не стартует при ошибке | — |
+| `db` | Пул соединений, схема Drizzle | Правила начисления |
+| `health` | `/health/live`, `/health/ready` (Р18) | База, RabbitMQ |
+
+Контракт ошибок `scoring` → `ingestion` (Р20): `scoring` бросает `UnknownCurrencyError` или `TransientError` и сам классифицирует ошибки базы по SQLSTATE. `ingestion` смотрит только на тип: `TransientError` → `.retry`, всё остальное → DLQ.
 
 - Схема БД — `src/db/schema.ts`. Миграцию генерирует `npm run db:generate`. Закоммиченные миграции не правь, изменение — новый файл.
 - Миграция должна работать с предыдущей версией кода: сначала добавляем, удаляем только следующим релизом (Р17).
@@ -106,7 +118,7 @@ IMPORTANT: деньги и очки — только `decimal.js` в коде и
 Меняешь поведение — обнови документы в том же коммите:
 
 - новое решение — новый номер в конце `DECISIONS.md`. Существующие не перенумеровывай;
-- модули, потоки, топология — `docs/tech-design.md`; таблицы — `docs/data-model.md`;
+- модули, потоки, топология — `docs/tech-design.md`; таблицы — `docs/data-model.md`; поведение, которое видно снаружи, — ещё и `docs/flows.md`;
 - схемы — правь `docs/diagrams/*.d2`, запускай `docs/diagrams/render.sh`, коммить `.d2` и `.svg`.
 
 ## Git

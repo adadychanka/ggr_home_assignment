@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 import { type Env, validateEnv } from './config/env.schema';
 import { DbModule } from './db/db.module';
 import { HealthController } from './health/health.controller';
 import { IngestionModule } from './ingestion/ingestion.module';
+import { LeaderboardModule } from './leaderboard/leaderboard.module';
 import { MessagingModule } from './messaging/messaging.module';
 
 @Module({
@@ -26,6 +28,9 @@ import { MessagingModule } from './messaging/messaging.module';
     DbModule,
     MessagingModule,
     IngestionModule,
+    // Drives the leaderboard snapshot timer (DECISIONS.md #3).
+    ScheduleModule.forRoot(),
+    LeaderboardModule,
   ],
   controllers: [HealthController],
 })

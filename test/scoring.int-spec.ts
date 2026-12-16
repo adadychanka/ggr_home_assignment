@@ -1,6 +1,7 @@
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import Decimal from 'decimal.js';
+import { LoggerModule } from 'nestjs-pino';
 import { Pool } from 'pg';
 import { validateEnv } from '../src/config/env.schema';
 import { DbModule } from '../src/db/db.module';
@@ -64,6 +65,7 @@ describe('ScoringService.settle', () => {
     moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+        LoggerModule.forRoot({ pinoHttp: { level: 'silent' } }),
         DbModule,
         ScoringModule,
       ],

@@ -17,7 +17,7 @@ import { MessagingModule } from './messaging/messaging.module';
           // Docker healthcheck hits /health every few seconds: keep it out of logs.
           // Fastify middleware rewrites req.url, the real path is in originalUrl.
           autoLogging: {
-            ignore: (req) => (req as { originalUrl?: string }).originalUrl === '/health',
+            ignore: (req) => 'originalUrl' in req && req.originalUrl === '/health',
           },
         },
       }),

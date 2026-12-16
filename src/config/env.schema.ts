@@ -8,7 +8,8 @@ const currencyRates = z
   .string()
   .transform((raw, ctx) => {
     try {
-      return JSON.parse(raw) as unknown;
+      const parsed: unknown = JSON.parse(raw);
+      return parsed;
     } catch {
       ctx.addIssue({ code: 'custom', message: 'must be a JSON object' });
       return z.NEVER;
@@ -44,7 +45,7 @@ export const envSchema = z
     CURRENCY_RATES: currencyRates,
   })
   .refine((env) => env.TOURNAMENT_STARTS_AT < env.TOURNAMENT_ENDS_AT, {
-    message: 'TOURNAMENT_STARTS_AT must be before TOURNAMENT_ENDS_AT',
+    error: 'TOURNAMENT_STARTS_AT must be before TOURNAMENT_ENDS_AT',
     path: ['TOURNAMENT_ENDS_AT'],
   });
 

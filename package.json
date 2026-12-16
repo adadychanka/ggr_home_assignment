@@ -13,12 +13,15 @@
     "start:prod": "node dist/main.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node dist/db/migrate.js",
-    "lint": "eslint \"{src,test}/**/*.ts\"",
-    "format": "prettier --write \"{src,test}/**/*.ts\"",
+    "db:check": "sh scripts/db-check.sh",
+    "lint": "eslint --max-warnings 0 \"{src,test,scripts}/**/*.ts\" drizzle.config.ts",
+    "format": "prettier --write \"{src,test,scripts}/**/*.ts\"",
+    "format:check": "prettier --check \"{src,test,scripts}/**/*.ts\"",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js",
     "test:unit": "npm test -- --selectProjects unit",
-    "test:int": "npm test -- --selectProjects integration"
+    "test:int": "npm test -- --selectProjects integration",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test:unit && npm run db:check"
   },
   "dependencies": {
     "@golevelup/nestjs-rabbitmq": "^9.3.0",
@@ -49,6 +52,8 @@
     "drizzle-kit": "0.31.11",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-import-x": "^4.20.3",
+    "eslint-plugin-jest": "^29.18.0",
     "globals": "^17.15.0",
     "jest": "^30.5.2",
     "prettier": "^3.10.3",

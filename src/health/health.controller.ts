@@ -1,3 +1,4 @@
+/* eslint-disable no-restricted-imports -- legacy /health: iteration 1 replaces it with /health/live and /health/ready (DECISIONS.md #18, docs/roadmap.md) */
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { Controller, Get, Inject, ServiceUnavailableException } from '@nestjs/common';
 import { sql } from 'drizzle-orm';

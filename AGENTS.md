@@ -1,138 +1,146 @@
 # AGENTS.md
 
-Сервис «Турнир на ставках»: NestJS 12 + PostgreSQL + RabbitMQ. Читает события `bet.settled` и `bet.rollback`, начисляет очки, отдаёт лидерборд по `GET /leaderboard`.
+"Bet tournament" service: NestJS 12 + PostgreSQL + RabbitMQ. Consumes `bet.settled` and `bet.rollback` events, awards points, serves the leaderboard at `GET /leaderboard`.
 
-## Источники правды
+## Sources of truth
 
-Прочитай нужное до изменения кода:
+Read what you need before changing code. The documentation is in Russian.
 
-| Файл | Что в нём |
+| File | Contents |
 |---|---|
-| `DECISIONS.md` | Все решения и причины. На них ссылаются как «Р5» или `DECISIONS.md #5` |
-| `docs/tech-design.md` | Модули, топология RabbitMQ, потоки settled/rollback/лидерборда, инварианты |
-| `docs/flows.md` | Основные потоки простым языком, на примерах |
-| `docs/data-model.md` | Таблицы, поля, индексы, связи, ограничения, права |
-| `docs/tech-stack.md` | Почему выбрана каждая библиотека |
+| `DECISIONS.md` | All decisions and their reasons. Referenced as `DECISIONS.md #5` (in Russian docs: «Р5») |
+| `docs/tech-design.md` | Modules, RabbitMQ topology, settled/rollback/leaderboard flows, invariants |
+| `docs/flows.md` | Main flows in plain language, with examples |
+| `docs/data-model.md` | Tables, columns, indexes, relations, constraints, grants |
+| `docs/tech-stack.md` | Why each library was chosen |
+| `docs/roadmap.md` | Implementation iterations and the mocks still in place |
 
-Если задача противоречит `DECISIONS.md` или `docs/tech-design.md` — остановись и спроси. Не меняй решение молча.
+If a task contradicts `DECISIONS.md` or `docs/tech-design.md`, stop and ask. Never change a decision silently.
 
-## Команды
+## Commands
 
 ```bash
-npm ci                     # зависимости
-npm run start:dev          # сервис локально; нужны `docker compose up -d postgres rabbitmq` и .env из .env.example
-npm run typecheck          # tsc --noEmit
-npm run lint               # ESLint
-npx prettier --write <файлы>  # Prettier, только свои файлы. `npm run format` трогает весь src и test — не запускай
-npm run test:unit          # src/**/*.spec.ts, без Docker
-npm run test:int           # test/**/*.int-spec.ts, Testcontainers, нужен Docker
-npm test                   # всё
-npm run db:generate        # SQL-миграция из src/db/schema.ts в drizzle/
-docker compose up --build  # всё окружение
+npm ci                     # dependencies
+npm run start:dev          # run locally; needs `docker compose up -d postgres rabbitmq` and .env from .env.example
+npm run check              # typecheck + lint + format:check + test:unit + db:check
+npm run typecheck          # tsc --noEmit, covers src, test, scripts
+npm run lint               # ESLint, warnings fail too
+npm run format:check       # Prettier check over src, test, scripts
+npx prettier --write <files>  # format your own files only. `npm run format` rewrites all of src and test: do not run it
+npm run test:unit          # src/**/*.spec.ts, no Docker
+npm run test:int           # test/**/*.int-spec.ts, Testcontainers, needs Docker
+npm test                   # everything
+npm run db:generate        # SQL migration from src/db/schema.ts into drizzle/
+npm run db:check           # fails if schema.ts has changes without a migration
+docker compose up --build  # whole environment
 ```
 
-## Перед словом «готово»
+A Claude Code hook (`.claude/settings.json`) runs Prettier and `eslint --fix` on every file you edit and reports remaining lint errors back to you. Fix them right away.
 
-1. `npm run typecheck` — без ошибок.
-2. `npm run lint` — без ошибок.
-3. `npx prettier --check <свои файлы>` — без замечаний.
-4. `npm run test:unit` — зелёный.
-5. Менял `src/db`, обработку событий, scoring или лидерборд — ещё `npm run test:int`.
+## Before saying "done"
 
-Сообщай результат как есть. Тест падает — покажи вывод. Шаг не запускал — так и скажи.
+1. `npm run check` passes.
+2. Changed `src/db`, event handling, scoring or the leaderboard: also `npm run test:int`.
 
-## Границы задачи
+Report results as they are. A test fails: show the output. A step was not run: say so.
 
-- Делай только то, о чём просили. Не рефактори соседний код, не переименовывай, не переформатируй чужие файлы.
-- Нашёл проблему вне задачи — опиши её в ответе, но не чини.
-- Библиотеки из `docs/tech-stack.md` уже согласованы: ставь их без вопроса.
-- Любая другая новая зависимость — только после согласия. Потом добавь строку в `docs/tech-stack.md`.
-- Не меняй схемы событий:
-  - settled: `{ betId, playerId, currency, stake, winAmount, settledAt }` — задана условием;
-  - rollback: `{ betId, rolledBackAt }` — Р5.
-- Не добавляй то, что в `docs/tech-design.md` → «Вне скоупа»: Redis, версии расчёта, несколько турниров, аутентификацию, паузу консьюмера.
+## Task boundaries
 
-## Инварианты домена
+- Do only what was asked. Do not refactor neighbouring code, rename or reformat other files.
+- Found a problem outside the task: describe it in the answer, do not fix it.
+- Libraries listed in `docs/tech-stack.md` are already approved: install them without asking.
+- Any other new dependency only after approval. Then add a line to `docs/tech-stack.md`.
+- Do not change event schemas:
+  - settled: `{ betId, playerId, currency, stake, winAmount, settledAt }`, given by the assignment;
+  - rollback: `{ betId, rolledBackAt }`, #5.
+- Do not add anything from `docs/tech-design.md` → "Вне скоупа" (out of scope): Redis, settlement versions, multiple tournaments, authentication, consumer pause.
 
-IMPORTANT: деньги и очки — только `decimal.js` в коде и `numeric` в Postgres. Никогда `number`, `parseFloat`, `Number()`, `float`, `double` (Р9).
+## Domain invariants
 
-- Drizzle: `numeric` без `mode: 'number'` и `mode: 'bigint'`. Значение приходит строкой, из неё сразу `new Decimal(...)`.
-- Очки в API: `points.toFixed(2, Decimal.ROUND_DOWN)`. По умолчанию decimal.js округляет `ROUND_HALF_UP`, это нарушит Р9.
+IMPORTANT: money and points are `decimal.js` in code and `numeric` in Postgres only. Never `number`, `parseFloat`, `Number()`, `float`, `double` (#9). ESLint enforces part of this.
 
-1. Суммы в событиях — строки по `^\d+(\.\d+)?$`, не длиннее 40 символов. Число JSON или `"1e5"` — невалидное событие (Р8, Р19).
-2. Ключ идемпотентности — `betId`. На ставку не больше одной проводки `settle` и одной `rollback` (Р4, Р15).
-3. `score_entries` только дописывается: никаких `UPDATE` и `DELETE` (Р15).
-4. `bets`, `score_entries`, `player_scores` меняются в одной транзакции. Ack — только после коммита или после подтверждённой публикации копии в `.retry` (Р16).
-5. Очки игрока меняются атомарно: `points = points + $1`. Не читай, не считай в коде, не записывай обратно.
-   В `ON CONFLICT DO UPDATE` ставь `updated_at = now()` явно (Р6).
-6. Rollback вычитает сохранённые `bets.points`. Не пересчитывай по текущему курсу (Р12).
-7. Rollback раньше settled оставляет отметку. Settled после отметки дописывает все поля расчёта, включая курс, и ставит 0 очков (Р5).
-8. `GET /leaderboard` не ходит в базу, только в снимок в памяти (Р3, Р14).
-9. Порядок рейтинга: `points DESC, updated_at ASC, player_id ASC`. В рейтинге только `points > 0` (Р6, Р13).
-10. Сообщения RabbitMQ:
-    - невалидное событие или неизвестная валюта → `nack` без requeue → DLQ (Р7, Р8);
-    - временная ошибка: обрыв связи, таймаут, конфликт транзакций → копия в `.retry`, ack после подтверждения публикации (Р16, Р20);
-    - постоянная ошибка БД или ошибка в коде → `nack` без requeue → DLQ (Р20);
-    - мгновенный `nack` с requeue запрещён;
-    - все очереди quorum, dead-lettering at-least-once (Р21).
-11. CHECK-ограничения и внешний ключ из `docs/data-model.md` не убирай и не ослабляй. Тест упал на ограничении — чини код, а не ограничение.
-    Дубль settled сравнивай по значению (`Decimal`, время), не по строке (Р8).
+- Drizzle: `numeric` without `mode: 'number'` or `mode: 'bigint'`. The value comes as a string; turn it into `new Decimal(...)` right away.
+- Points in the API: `points.toFixed(2, Decimal.ROUND_DOWN)`. decimal.js rounds `ROUND_HALF_UP` by default, which breaks #9.
 
-## Безопасность (Р19)
+1. Amounts in events are strings matching `^\d+(\.\d+)?$`, at most 40 characters. A JSON number or `"1e5"` is an invalid event (#8, #19).
+2. The idempotency key is `betId`. At most one `settle` and one `rollback` entry per bet (#4, #15).
+3. `score_entries` is append-only: no `UPDATE` and no `DELETE` (#15).
+4. `bets`, `score_entries`, `player_scores` change in one transaction. Ack only after commit or after a confirmed publish of a copy to `.retry` (#16).
+5. Player points change atomically: `points = points + $1`. Do not read, compute in code and write back.
+   In `ON CONFLICT DO UPDATE` set `updated_at = now()` explicitly (#6).
+6. Rollback subtracts the stored `bets.points`. Do not recompute with the current rate (#12).
+7. A rollback before settled leaves a mark. A settled after the mark fills in all settlement fields, including the rate, with 0 points (#5).
+8. `GET /leaderboard` never queries the database, only the in-memory snapshot (#3, #14).
+9. Ranking order: `points DESC, updated_at ASC, player_id ASC`. Only `points > 0` is ranked (#6, #13).
+10. RabbitMQ messages:
+    - invalid event or unknown currency → `nack` without requeue → DLQ (#7, #8);
+    - transient error (connection loss, timeout, transaction conflict) → copy to `.retry`, ack after the publish is confirmed (#16, #20);
+    - permanent DB error or a bug in code → `nack` without requeue → DLQ (#20);
+    - an immediate `nack` with requeue is forbidden;
+    - all queues are quorum, dead-lettering is at-least-once (#21).
+11. Do not remove or weaken the CHECK constraints and the foreign key from `docs/data-model.md`. A test fails on a constraint: fix the code, not the constraint.
+    Compare a duplicate settled by value (`Decimal`, instant in time), not as strings (#8).
 
-- Не пиши в лог тело входящего события целиком. Только причину ошибки, размер и `betId`, обрезанный до 64 символов.
-- Пароли и строки подключения — только из env. Не логируй их и не клади в код.
-- Сервис ходит в базу ролью `tournament_app`. Не выдавай ей `UPDATE`, `DELETE` или DDL на `score_entries`.
-- Не открывай порты Postgres и RabbitMQ наружу в compose: только `127.0.0.1`.
+## Security (#19)
 
-## Модули
+- Never log the full body of an incoming event. Only the error reason, size and `betId` truncated to 64 characters.
+- Passwords and connection strings come from env only. Do not log them or put them in code.
+- The service connects to the database as `tournament_app`. Never grant it `UPDATE`, `DELETE` or DDL on `score_entries`.
+- Do not expose Postgres and RabbitMQ ports in compose: `127.0.0.1` only.
 
-| Модуль | Делает | Не импортирует |
+## Modules
+
+| Module | Does | Must not import |
 |---|---|---|
-| `scoring` | Конвертация, идемпотентность, rollback, запись в три таблицы | RabbitMQ, HTTP, контроллеры |
-| `ingestion` | Подписка, `zod`-валидация, вызов `scoring`, ack/nack/retry | Правила начисления, SQL |
-| `leaderboard` | Снимок раз в секунду (`@Interval`), контроллер | `scoring` |
-| `config` | Env через `zod`, сервис не стартует при ошибке | — |
-| `db` | Пул соединений, схема Drizzle | Правила начисления |
-| `health` | `/health/live`, `/health/ready` (Р18) | База, RabbitMQ |
+| `scoring` | Conversion, idempotency, rollback, writes to the three tables | RabbitMQ, HTTP, controllers |
+| `ingestion` | Subscription, `zod` validation, calls `scoring`, ack/nack/retry | Scoring rules, SQL |
+| `leaderboard` | Snapshot once a second (`@Interval`), controller | `scoring` |
+| `config` | Env via `zod`, the service does not start on bad config | — |
+| `db` | Connection pool, Drizzle schema | Scoring rules |
+| `health` | `/health/live`, `/health/ready` (#18) | Database, RabbitMQ |
 
-Контракт ошибок `scoring` → `ingestion` (Р20): `scoring` бросает `UnknownCurrencyError` или `TransientError` и сам классифицирует ошибки базы по SQLSTATE. `ingestion` смотрит только на тип: `TransientError` → `.retry`, всё остальное → DLQ.
+ESLint (`no-restricted-imports` in `eslint.config.mjs`) enforces these boundaries.
 
-- Схема БД — `src/db/schema.ts`, включая CHECK и FK. Миграцию генерирует `npm run db:generate`. Закоммиченные миграции не правь, изменение — новый файл.
-- `GRANT` для `tournament_app` drizzle-kit не генерирует. Новая таблица — ещё и ручная миграция `drizzle-kit generate --custom` с правами из `docs/data-model.md`.
-- Миграция должна работать с предыдущей версией кода: сначала добавляем, удаляем только следующим релизом (Р17).
+Error contract `scoring` → `ingestion` (#20): `scoring` throws `UnknownCurrencyError` or `TransientError` and classifies database errors by SQLSTATE itself. `ingestion` looks only at the type: `TransientError` → `.retry`, anything else → DLQ.
 
-## Тесты
+- DB schema lives in `src/db/schema.ts`, including CHECK and FK. `npm run db:generate` creates the migration. Never edit committed migrations; a change is a new file.
+- drizzle-kit does not generate `GRANT` for `tournament_app`. A new table also needs a hand-written migration `drizzle-kit generate --custom` with the grants from `docs/data-model.md`.
+- A migration must work with the previous code version: add first, remove only in the next release (#17).
 
-- Unit — рядом с кодом: `src/**/*.spec.ts`. Integration — `test/**/*.int-spec.ts`, настоящие Postgres и RabbitMQ через Testcontainers. Не мокай базу и брокер в интеграционных тестах.
-- Новое поведение — вместе с тестами: основной сценарий и граничные случаи из соответствующего решения в `DECISIONS.md`.
-- Интеграционный тест на запись проверяет инварианты из `docs/data-model.md`: очки игрока = сумма проводок; сумма проводок по ставке = `bets.points` или 0, если ставка отменена.
-- Тесты на гонки гоняй многократно, не один раз.
+## Tests
 
-## Стиль кода
+- Unit tests sit next to the code: `src/**/*.spec.ts`. Integration tests: `test/**/*.int-spec.ts`, real Postgres and RabbitMQ via Testcontainers. Do not mock the database or the broker in integration tests.
+- New behaviour comes with tests: the main scenario and the edge cases from the matching decision in `DECISIONS.md`.
+- An integration test for writes checks the invariants from `docs/data-model.md`: player points = sum of entries; sum of entries per bet = `bets.points`, or 0 if the bet is rolled back.
+- Run race tests many times, not once.
 
-- TypeScript `strict`, без `any` и без `as` для обхода типов.
-- Форматирование и линт — по `.prettierrc` и `eslint.config.mjs`. Форматируй только свои изменения.
-- Код, комментарии, логи и сообщения коммитов — на английском. Документация — на русском.
-- Логи — через `nestjs-pino`, с `betId` и `playerId`. `console.log` — только в разовых скриптах (`migrate`, продюсер).
-- Комментарий объясняет «почему» и ссылается на решение: `// DECISIONS.md #12: rollback uses stored points`.
+## Code style
 
-## Документация
+- TypeScript `strict`, no `any`, no `as` to bypass types (`as const` is fine).
+- Formatting and linting follow `.prettierrc` and `eslint.config.mjs`. Format only your own changes.
+- An `eslint-disable` needs a reason after `--`. Unused disables fail lint.
+- Language: only documentation is in Russian: `README.md`, `DECISIONS.md`, `docs/` with diagrams. Everything else is in English: code, names, comments (configs and scripts too), error, log and API messages, test names, commit messages, this file.
+- Reference documentation from code by number, without quoting Russian text: `DECISIONS.md #12`.
+- Logs go through `nestjs-pino`, with `betId` and `playerId`. `console.log` only in one-off scripts (`migrate`, producer).
+- A comment explains "why" and references the decision: `// DECISIONS.md #12: rollback uses stored points`.
+- Configs: leave a short comment on anything non-obvious.
 
-Меняешь поведение — обнови документы в том же коммите:
+## Documentation
 
-- новое решение — новый номер в конце `DECISIONS.md`. Существующие не перенумеровывай;
-- модули, потоки, топология — `docs/tech-design.md`; таблицы — `docs/data-model.md`; поведение, которое видно снаружи, — ещё и `docs/flows.md`;
-- схемы — правь `docs/diagrams/*.d2`, запускай `docs/diagrams/render.sh`, коммить `.d2` и `.svg`.
+Changing behaviour: update the docs in the same commit.
+
+- A new decision gets the next number at the end of `DECISIONS.md`. Never renumber existing ones.
+- Modules, flows, topology: `docs/tech-design.md`. Tables: `docs/data-model.md`. Externally visible behaviour: `docs/flows.md` as well.
+- Diagrams: edit `docs/diagrams/*.d2`, run `docs/diagrams/render.sh`, commit both `.d2` and `.svg`.
 
 ## Git
 
-- Коммить только по просьбе. Не пушь.
-- Сообщение: на английском, повелительное наклонение, тело — список изменений.
-- Не коммить `.env` и секреты.
+- Commit only when asked. Do not push.
+- Message: English, imperative mood, body is a list of changes.
+- Never commit `.env` or secrets.
 
-## Когда спрашивать
+## When to ask
 
-- Требование неоднозначно или противоречит `DECISIONS.md`.
-- Нужно изменить схему события, публичный API или добавить зависимость.
-- Тесты падают по причине, не связанной с задачей.
+- A requirement is ambiguous or contradicts `DECISIONS.md`.
+- An event schema, the public API or a dependency needs to change.
+- Tests fail for a reason unrelated to the task.

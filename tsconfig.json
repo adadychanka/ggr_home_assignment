@@ -1,15 +1,24 @@
 {
   "compilerOptions": {
     "target": "es2023",
+    // Node 24 + package without "type": emits CommonJS; Nest 12 (ESM-only) loads via require(esm).
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "lib": ["es2023"],
+    // Jest globals for tests; tsconfig.build.json drops them from the build.
     "types": ["node", "jest"],
     "rootDir": ".",
     "outDir": "./dist",
     "strict": true,
+    // arr[i] and record[key] are `T | undefined`: forces handling missing rates, players, etc.
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "allowUnreachableCode": false,
+    // `{ a?: string }` does not accept `{ a: undefined }`: "absent" and "undefined" stay different.
+    "exactOptionalPropertyTypes": true,
+    // Both needed by Nest DI: decorators and constructor parameter types at runtime.
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true,
     "esModuleInterop": true,
@@ -17,7 +26,9 @@
     "sourceMap": true,
     "declaration": false,
     "incremental": true,
+    // ts-jest then transpiles file by file without type checks; types are checked by `npm run typecheck`.
     "isolatedModules": true
   },
-  "include": ["src", "test", "drizzle.config.ts"]
+  // Everything type-checked and linted, not only what gets built.
+  "include": ["src", "test", "scripts", "drizzle.config.ts"]
 }

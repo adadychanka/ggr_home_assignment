@@ -1,21 +1,27 @@
 /** @type {import('jest').Config} */
 const tsJest = ['ts-jest', { tsconfig: 'tsconfig.json' }];
 
+// Shared by both projects: no mock leaks between tests, no deprecated Jest APIs.
+const base = {
+  testEnvironment: 'node',
+  transform: { '^.+\\.ts$': tsJest },
+  restoreMocks: true,
+  errorOnDeprecated: true,
+};
+
 module.exports = {
   projects: [
     {
+      ...base,
       displayName: 'unit',
-      testEnvironment: 'node',
       roots: ['<rootDir>/src'],
       testMatch: ['**/*.spec.ts'],
-      transform: { '^.+\\.ts$': tsJest },
     },
     {
+      ...base,
       displayName: 'integration',
-      testEnvironment: 'node',
       roots: ['<rootDir>/test'],
       testMatch: ['**/*.int-spec.ts'],
-      transform: { '^.+\\.ts$': tsJest },
       // Testcontainers pull and start Postgres + RabbitMQ.
       testTimeout: 120_000,
       // nodenext needs ".js" in dynamic imports; map them back to .ts sources.

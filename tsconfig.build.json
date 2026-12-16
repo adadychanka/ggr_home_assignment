@@ -1,8 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
+    // dist/main.js instead of dist/src/main.js.
     "rootDir": "./src",
     "types": ["node"],
+    // Inside dist, so `nest build` wipes it with dist: a stale buildinfo makes tsc skip emitting.
     "tsBuildInfoFile": "./dist/tsconfig.build.tsbuildinfo"
   },
   "include": ["src"],

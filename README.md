@@ -51,9 +51,11 @@ npm run start:dev
 
 | Команда | Что делает |
 |---|---|
+| `npm run check` | Все быстрые проверки: типы, линт, форматирование, юнит-тесты, миграции |
 | `npm test` | Все тесты. Интеграционные сами поднимают Postgres и RabbitMQ через Testcontainers, нужен Docker |
 | `npm run test:unit` | Только юнит-тесты |
 | `npm run test:int` | Только интеграционные |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Проверка типов |
 | `npm run db:generate` | SQL-миграция из `src/db/schema.ts` в `drizzle/` |
+| `npm run db:check` | Падает, если схему изменили без миграции |

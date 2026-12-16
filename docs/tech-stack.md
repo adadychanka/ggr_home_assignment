@@ -94,6 +94,12 @@ NestJS 12 поставляется только как ESM. Сервис соб�
 
 ### Качество: ESLint, Prettier, TypeScript 6.0, Node 24 LTS
 - Стандартный набор, отдельного обоснования не требует.
+- TypeScript строже `strict`: `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns` и др.
+- ESLint: `strictTypeChecked` из typescript-eslint. Плюс правила из `AGENTS.md`, которые можно проверить автоматически: границы модулей, запрет `Number()`/`parseFloat` и `numeric` с `mode: 'number'` (решение 9), запрет `as` и `console`.
+- `eslint-plugin-jest`: не даёт закоммитить `.only` и `.skip`, ловит `expect(...).resolves` без `await`.
+- `eslint-plugin-import-x`: циклические импорты (Nest получает `undefined` вместо провайдера) и импорт devDependencies в код сервиса (их нет в прод-образе).
+- `npm run check` запускает все проверки одной командой. `npm run db:check` падает, если `src/db/schema.ts` изменили без миграции.
+- Хук Claude Code в `.claude/settings.json` прогоняет Prettier и ESLint по каждому файлу, который правит агент.
 - TypeScript 6.0, а не 7: ts-jest поддерживает `<7`, typescript-eslint — `<6.1`. Nest CLI тоже собирает на 6.0.
 
 ### AI: Claude Code + `AGENTS.md`

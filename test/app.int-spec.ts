@@ -6,9 +6,15 @@ import { RabbitMQContainer, type StartedRabbitMQContainer } from '@testcontainer
 import { dlqName, QUEUES } from '../src/messaging/topology';
 
 describe('App (smoke)', () => {
-  let pg: StartedPostgreSqlContainer;
-  let rabbit: StartedRabbitMQContainer;
-  let app: NestFastifyApplication;
+  // Undefined until beforeAll succeeds: afterAll must not fail on a half-started setup.
+  let pg: StartedPostgreSqlContainer | undefined;
+  let rabbit: StartedRabbitMQContainer | undefined;
+  let app: NestFastifyApplication | undefined;
+
+  const getApp = (): NestFastifyApplication => {
+    if (!app) throw new Error('app is not started');
+    return app;
+  };
 
   beforeAll(async () => {
     [pg, rabbit] = await Promise.all([
@@ -37,13 +43,13 @@ describe('App (smoke)', () => {
   });
 
   it('GET /health returns ok', async () => {
-    const res = await app.inject({ method: 'GET', url: '/health' });
+    const res = await getApp().inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'ok' });
   });
 
   it('declares main queues and DLQs', async () => {
-    const channel = app.get(AmqpConnection).channel;
+    const channel = getApp().get(AmqpConnection).channel;
     for (const queue of Object.values(QUEUES)) {
       await expect(channel.checkQueue(queue)).resolves.toBeDefined();
       await expect(channel.checkQueue(dlqName(queue))).resolves.toBeDefined();

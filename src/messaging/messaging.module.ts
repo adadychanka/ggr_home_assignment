@@ -1,8 +1,8 @@
-import { RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
+import { MessageHandlerErrorBehavior, RabbitMQModule } from '@golevelup/nestjs-rabbitmq';
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../config/env.schema';
-import { exchanges, queues } from './topology';
+import { CHANNELS, exchanges, PREFETCH, queues } from './topology';
 
 @Global()
 @Module({
@@ -13,7 +13,12 @@ import { exchanges, queues } from './topology';
         uri: config.get('RABBITMQ_URL', { infer: true }),
         exchanges,
         queues,
-        prefetchCount: 50,
+        channels: {
+          [CHANNELS.settled]: { prefetchCount: PREFETCH.settled, default: true },
+          [CHANNELS.rollback]: { prefetchCount: PREFETCH.rollback },
+        },
+        // The library default is REQUEUE: an error would loop instantly. AGENTS.md: no immediate requeue.
+        defaultSubscribeErrorBehavior: MessageHandlerErrorBehavior.NACK,
         connectionInitOptions: { wait: true, timeout: 10_000 },
       }),
     }),

@@ -4,6 +4,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { type Env, validateEnv } from './config/env.schema';
 import { DbModule } from './db/db.module';
 import { HealthController } from './health/health.controller';
+import { IngestionModule } from './ingestion/ingestion.module';
 import { MessagingModule } from './messaging/messaging.module';
 
 @Module({
@@ -24,6 +25,7 @@ import { MessagingModule } from './messaging/messaging.module';
     }),
     DbModule,
     MessagingModule,
+    IngestionModule,
   ],
   controllers: [HealthController],
 })

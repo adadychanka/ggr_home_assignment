@@ -22,8 +22,8 @@ module.exports = {
       displayName: 'integration',
       roots: ['<rootDir>/test'],
       testMatch: ['**/*.int-spec.ts'],
-      // Testcontainers pull and start Postgres + RabbitMQ.
-      testTimeout: 120_000,
+      // 120 s timeout for Testcontainers: `testTimeout` is ignored inside a project.
+      setupFilesAfterEnv: ['<rootDir>/test/support/timeout.ts'],
       // nodenext needs ".js" in dynamic imports; map them back to .ts sources.
       moduleNameMapper: { '^(\\.{1,2}/.*)\\.js$': '$1' },
     },

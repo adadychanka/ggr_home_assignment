@@ -30,7 +30,16 @@ docker compose up --build
 | Лидерборд | `curl -H 'X-Player-Id: p1' localhost:3000/leaderboard` |
 | Процесс жив | `curl localhost:3000/health/live` → `{"status":"ok"}` |
 | Готов к трафику | `curl localhost:3000/health/ready` → `{"status":"ok"}` после первого снимка лидерборда, до него 503 |
-| RabbitMQ UI | http://localhost:15672, логин `guest` / `guest` |
+| RabbitMQ UI | http://localhost:15672, логин `guest` / `guest`. Очереди `tournament.bet-settled`, `tournament.bet-rollback` и их `.dlq` |
+
+Проверить весь путь от события до лидерборда (нужен Node 24 и `npm ci`):
+
+```bash
+npm run producer -- normal              # 200 событий bet.settled в USD для 20 новых игроков
+npm run producer -- normal --count 1000
+```
+
+Продюсер публикует события в exchange `bets`, затем опрашивает `GET /leaderboard` и сверяет очки каждого игрока. Сошлись — код выхода 0, нет — список расхождений и код 1. Адреса меняются через `RABBITMQ_URL` и `API_URL`.
 
 Остановить и удалить данные:
 
@@ -61,3 +70,4 @@ npm run start:dev
 | `npm run typecheck` | Проверка типов |
 | `npm run db:generate` | SQL-миграция из `src/db/schema.ts` в `drizzle/` |
 | `npm run db:check` | Падает, если схему изменили без миграции |
+| `npm run producer -- normal` | Сценарий продюсера против запущенного сервиса |

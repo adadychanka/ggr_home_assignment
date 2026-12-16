@@ -21,7 +21,8 @@
     "test": "node --experimental-vm-modules --no-warnings=ExperimentalWarning node_modules/jest/bin/jest.js",
     "test:unit": "npm test -- --selectProjects unit",
     "test:int": "npm test -- --selectProjects integration",
-    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test:unit && npm run db:check"
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test:unit && npm run db:check",
+    "producer": "tsx scripts/producer.ts"
   },
   "dependencies": {
     "@golevelup/nestjs-rabbitmq": "^9.3.0",
@@ -50,6 +51,7 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.23.1",
+    "amqplib": "^0.10.9",
     "drizzle-kit": "0.31.11",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
@@ -59,6 +61,7 @@
     "jest": "^30.5.2",
     "prettier": "^3.10.3",
     "ts-jest": "^29.4.15",
+    "tsx": "^4.23.16",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.76.0"
   }

@@ -1,6 +1,7 @@
 import { Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { describeError } from '../shared/log-error';
 import { LeaderboardRepository } from './leaderboard.repository';
 import { buildSnapshot, SnapshotStore } from './snapshot';
 
@@ -31,10 +32,7 @@ export class SnapshotJob implements OnApplicationBootstrap {
       this.store.replace(buildSnapshot(rows, takenAt));
     } catch (err) {
       // DECISIONS.md #18: keep serving the previous snapshot.
-      this.logger.error(
-        { err: err instanceof Error ? err.message : String(err) },
-        'Leaderboard snapshot build failed',
-      );
+      this.logger.error({ err: describeError(err) }, 'Leaderboard snapshot build failed');
     } finally {
       this.building = false;
     }

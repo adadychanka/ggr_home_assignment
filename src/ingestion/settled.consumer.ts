@@ -10,6 +10,7 @@ import {
 } from '../messaging/topology';
 import { UnknownCurrencyError } from '../scoring/errors';
 import { ScoringService } from '../scoring/scoring.service';
+import { describeError } from '../shared/log-error';
 import { decodeSettled } from './events';
 
 @Injectable()
@@ -73,7 +74,7 @@ export class SettledConsumer {
       }
       // docs/roadmap.md iteration 1 mock: every other error goes to the DLQ; retries come in iteration 3.
       this.logger.error(
-        { betId, playerId, err: err instanceof Error ? err.message : String(err) },
+        { betId, playerId, err: describeError(err) },
         'Failed to process bet.settled, event sent to DLQ',
       );
       return new Nack(false);

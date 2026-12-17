@@ -1,14 +1,18 @@
+import { createServer } from 'node:net';
 import { ConfigModule } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import Decimal from 'decimal.js';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { LoggerModule } from 'nestjs-pino';
 import { Pool } from 'pg';
 import { validateEnv } from '../src/config/env.schema';
-import { DbModule } from '../src/db/db.module';
-import { UnknownCurrencyError } from '../src/scoring/errors';
+import { DB, DbModule } from '../src/db/db.module';
+import * as schema from '../src/db/schema';
+import { TransientError, UnknownCurrencyError } from '../src/scoring/errors';
 import { ScoringModule } from '../src/scoring/scoring.module';
 import { ScoringService } from '../src/scoring/scoring.service';
 import type { RollbackResult, SettledBet } from '../src/scoring/types';
+import { describeError } from '../src/shared/log-error';
 import { expectLedgerInvariants, type StartedPostgres, startPostgres } from './support/containers';
 
 describe('ScoringService', () => {
@@ -444,6 +448,92 @@ describe('ScoringService', () => {
         expect((await entries(b.betId)).filter((e) => e.kind === 'rollback')).toHaveLength(1);
         expect((await playerRow(b.playerId))?.points).toBe('0');
       }
+    });
+  });
+
+  describe('error classification (DECISIONS.md #20)', () => {
+    /** Creates a ScoringService backed by a custom Pool so timeouts or dead endpoints are isolated. */
+    async function scoringWithPool(customPool: Pool): Promise<{
+      service: ScoringService;
+      close: () => Promise<void>;
+    }> {
+      const mod = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+          LoggerModule.forRoot({ pinoHttp: { level: 'silent' } }),
+        ],
+        providers: [ScoringService, { provide: DB, useValue: drizzle(customPool, { schema }) }],
+      }).compile();
+      return { service: mod.get(ScoringService), close: () => mod.close() };
+    }
+
+    it('wraps Postgres statement_timeout (57014) as TransientError in settle and rollback', async () => {
+      const b = bet();
+      await scoring().settle(b);
+
+      const shortPool = new Pool({ connectionString: pg?.url, statement_timeout: 50 });
+      const isolated = await scoringWithPool(shortPool);
+      const lockClient = await db().connect();
+      try {
+        await lockClient.query('BEGIN');
+        await lockClient.query('SELECT 1 FROM bets WHERE bet_id = $1 FOR UPDATE', [b.betId]);
+
+        const settleErr: unknown = await isolated.service.settle(b).catch((e: unknown) => e);
+        expect(settleErr).toBeInstanceOf(TransientError);
+        expect(describeError(settleErr)).toMatchObject({ code: '57014' });
+
+        const rollbackErr: unknown = await isolated.service
+          .rollback({ betId: b.betId, rolledBackAt })
+          .catch((e: unknown) => e);
+        expect(rollbackErr).toBeInstanceOf(TransientError);
+        expect(describeError(rollbackErr)).toMatchObject({ code: '57014' });
+      } finally {
+        await lockClient.query('ROLLBACK').catch(() => undefined);
+        lockClient.release();
+        await isolated.close();
+        await shortPool.end();
+      }
+    });
+
+    it('wraps unreachable Postgres (ECONNREFUSED / AggregateError) as TransientError', async () => {
+      // Reserve an ephemeral port and immediately close it so connections reliably fail with ECONNREFUSED.
+      const closedPort = await new Promise<number>((resolve, reject) => {
+        const srv = createServer();
+        srv.once('error', reject);
+        srv.listen(0, '127.0.0.1', () => {
+          const addr = srv.address();
+          if (addr === null || typeof addr === 'string') {
+            srv.close();
+            reject(new Error('unexpected address'));
+            return;
+          }
+          const { port } = addr;
+          srv.close(() => {
+            resolve(port);
+          });
+        });
+      });
+
+      const deadPool = new Pool({
+        connectionString: `postgres://postgres:postgres@localhost:${String(closedPort)}/postgres`,
+        connectionTimeoutMillis: 1000,
+      });
+      const isolated = await scoringWithPool(deadPool);
+      try {
+        await expect(isolated.service.settle(bet())).rejects.toBeInstanceOf(TransientError);
+      } finally {
+        await isolated.close();
+        await deadPool.end();
+      }
+    });
+
+    it('does not wrap permanent Postgres check violations (23514) as TransientError', async () => {
+      const err: unknown = await scoring()
+        .settle(bet({ winAmount: new Decimal('-1') }))
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(TransientError);
+      expect(describeError(err)).toMatchObject({ code: '23514', constraint: 'bets_points_check' });
     });
   });
 });

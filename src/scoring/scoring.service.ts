@@ -5,7 +5,7 @@ import { eq, sql } from 'drizzle-orm';
 import type { Env } from '../config/env.schema';
 import { DB, type Db } from '../db/db.module';
 import { bets, playerScores, scoreEntries } from '../db/schema';
-import { UnknownCurrencyError } from './errors';
+import { isTransientDbError, TransientError, UnknownCurrencyError } from './errors';
 import { computePoints, isInTournament } from './points';
 import type {
   BetRollback,
@@ -16,6 +16,7 @@ import type {
 } from './types';
 
 type BetRow = typeof bets.$inferSelect;
+type DbTransaction = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 @Injectable()
 export class ScoringService {
@@ -43,7 +44,7 @@ export class ScoringService {
     const inTournament = isInTournament(bet.settledAt, this.window);
     const points = computePoints(bet.winAmount, rate, bet.settledAt, this.window);
 
-    return this.db.transaction(async (tx): Promise<SettleResult> => {
+    return this.runTransaction(async (tx): Promise<SettleResult> => {
       // DECISIONS.md #4: betId is the idempotency key. A concurrent insert of the same betId waits here.
       const inserted = await tx
         .insert(bets)
@@ -114,7 +115,7 @@ export class ScoringService {
 
   /** docs/tech-design.md §6 "bet.rollback": one transaction on the same bets row as settle (DECISIONS.md #5). */
   async rollback(event: BetRollback): Promise<RollbackResult> {
-    return this.db.transaction(async (tx): Promise<RollbackResult> => {
+    return this.runTransaction(async (tx): Promise<RollbackResult> => {
       // DECISIONS.md #5: no bet yet, leave a mark. A concurrent settle of this betId waits here.
       const inserted = await tx
         .insert(bets)
@@ -169,6 +170,18 @@ export class ScoringService {
       }
       return { kind: 'rolledBack', playerId: existing.playerId, points };
     });
+  }
+
+  /** DECISIONS.md #20: scoring classifies database errors so ingestion never inspects SQLSTATE. */
+  private async runTransaction<T>(fn: (tx: DbTransaction) => Promise<T>): Promise<T> {
+    try {
+      return await this.db.transaction(fn);
+    } catch (err) {
+      if (isTransientDbError(err)) {
+        throw new TransientError('Transient database error', { cause: err });
+      }
+      throw err;
+    }
   }
 }
 

@@ -51,4 +51,47 @@ describe('describeError', () => {
     );
     expect(JSON.stringify(described)).not.toContain('secret-player');
   });
+
+  it('hides drizzle query params when wrapped in an outer error without an Error cause', () => {
+    const drizzleErr = new DrizzleQueryError('insert ...', ['secret-player', '777.77'], undefined);
+    const wrapped = new Error('Transient database error', { cause: drizzleErr });
+
+    const described = describeError(wrapped);
+
+    expect(described).toEqual({ message: 'database query failed' });
+    expect(JSON.stringify(described)).not.toContain('secret-player');
+    expect(JSON.stringify(described)).not.toContain('777.77');
+  });
+
+  it('hides drizzle query params and preserves code when wrapped with a plain-object cause', () => {
+    const drizzleErr = Object.assign(
+      new DrizzleQueryError('insert ...', ['secret-player'], undefined),
+      { cause: { code: '08006' } },
+    );
+    const wrapped = new Error('Transient database error', { cause: drizzleErr });
+
+    const described = describeError(wrapped);
+
+    expect(described).toEqual({ message: 'database query failed', code: '08006' });
+    expect(JSON.stringify(described)).not.toContain('secret-player');
+  });
+
+  it('extracts message and code from Node 24 AggregateError when top-level message is empty', () => {
+    const agg = new AggregateError([
+      pgError('connect ECONNREFUSED 127.0.0.1:5432', { code: 'ECONNREFUSED' }),
+      pgError('connect ECONNREFUSED ::1:5432', { code: 'ECONNREFUSED' }),
+    ]);
+
+    expect(describeError(agg)).toEqual({
+      message: 'connect ECONNREFUSED 127.0.0.1:5432',
+      code: 'ECONNREFUSED',
+    });
+  });
+
+  it('stops safely on cyclic cause chains', () => {
+    const err: Error & { cause?: unknown } = new Error('cyclic failure');
+    err.cause = err;
+
+    expect(describeError(err)).toEqual({ message: 'cyclic failure' });
+  });
 });

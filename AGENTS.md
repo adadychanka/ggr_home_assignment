@@ -26,12 +26,13 @@ npm run check              # typecheck + lint + format:check + test:unit + db:ch
 npm run typecheck          # tsc --noEmit, covers src, test, scripts
 npm run lint               # ESLint, warnings fail too
 npm run format:check       # Prettier check over src, test, scripts
-npx prettier --write <files>  # format your own files only. `npm run format` rewrites all of src and test: do not run it
+npx prettier --write <files>  # format your own files only. `npm run format` rewrites all of src, test and scripts: do not run it
 npm run test:unit          # src/**/*.spec.ts, no Docker
 npm run test:int           # test/**/*.int-spec.ts, Testcontainers, needs Docker
 npm test                   # everything
 npm run db:generate        # SQL migration from src/db/schema.ts into drizzle/
 npm run db:check           # fails if schema.ts has changes without a migration
+npm run producer -- normal # end-to-end check against a running stack (also `edge`)
 docker compose up --build  # whole environment
 ```
 
@@ -62,12 +63,12 @@ IMPORTANT: money and points are `decimal.js` in code and `numeric` in Postgres o
 - Drizzle: `numeric` without `mode: 'number'` or `mode: 'bigint'`. The value comes as a string; turn it into `new Decimal(...)` right away.
 - Points in the API: `points.toFixed(2, Decimal.ROUND_DOWN)`. decimal.js rounds `ROUND_HALF_UP` by default, which breaks #9.
 
-1. Amounts in events are strings matching `^\d+(\.\d+)?$`, at most 40 characters. A JSON number or `"1e5"` is an invalid event (#8, #19).
+1. Amounts in events are strings matching `^\d+(\.\d+)?$`, at most 40 characters; a JSON number or `"1e5"` is an invalid event (#8, #19). `betId`, `playerId` and `X-Player-Id` match `^[A-Za-z0-9_-]{1,64}$` (`ID_PATTERN` in `src/shared/ids.ts`, #22).
 2. The idempotency key is `betId`. At most one `settle` and one `rollback` entry per bet (#4, #15).
 3. `score_entries` is append-only: no `UPDATE` and no `DELETE` (#15).
 4. `bets`, `score_entries`, `player_scores` change in one transaction. Ack only after commit or after a confirmed publish of a copy to `.retry` (#16).
 5. Player points change atomically: `points = points + $1`. Do not read, compute in code and write back.
-   In `ON CONFLICT DO UPDATE` set `updated_at = now()` explicitly (#6).
+   Set `updated_at = now()` explicitly on every `UPDATE` (including `ON CONFLICT DO UPDATE`) of `bets` and `player_scores` (#6).
 6. Rollback subtracts the stored `bets.points`. Do not recompute with the current rate (#12).
 7. A rollback before settled leaves a mark. A settled after the mark fills in all settlement fields, including the rate, with 0 points (#5).
 8. `GET /leaderboard` never queries the database, only the in-memory snapshot (#3, #14).
@@ -84,6 +85,7 @@ IMPORTANT: money and points are `decimal.js` in code and `numeric` in Postgres o
 ## Security (#19)
 
 - Never log the full body of an incoming event. Only the error reason, size and `betId` truncated to 64 characters.
+- Pass caught errors through `describeError(err)` (`src/shared/log-error.ts`) before logging: Drizzle puts query params (event fields) into the error message and hides Postgres `code`/`constraint` in `cause`.
 - Passwords and connection strings come from env only. Do not log them or put them in code.
 - The service connects to the database as `tournament_app`. Never grant it `UPDATE`, `DELETE` or DDL on `score_entries`.
 - Do not expose Postgres and RabbitMQ ports in compose: `127.0.0.1` only.
@@ -92,14 +94,16 @@ IMPORTANT: money and points are `decimal.js` in code and `numeric` in Postgres o
 
 | Module | Does | Must not import |
 |---|---|---|
-| `scoring` | Conversion, idempotency, rollback, writes to the three tables | RabbitMQ, HTTP, controllers |
+| `scoring` | Conversion, idempotency, rollback, writes to the three tables | RabbitMQ, HTTP, controllers, `messaging` |
 | `ingestion` | Subscription, `zod` validation, calls `scoring`, ack/nack/retry | Scoring rules, SQL |
-| `leaderboard` | Snapshot once a second (`@Interval`), controller | `scoring` |
+| `leaderboard` | Snapshot once a second (`@Interval`), controller | `scoring`, `ingestion`, `messaging`, RabbitMQ |
+| `messaging` | RabbitMQ connection, channels, exchange/queue topology | `scoring`, `ingestion`, `leaderboard`, `db` |
 | `config` | Env via `zod`, the service does not start on bad config | — |
-| `db` | Connection pool, Drizzle schema | Scoring rules |
+| `db` | Connection pool, Drizzle schema | Scoring rules, `messaging` |
 | `health` | `/health/live`, `/health/ready` (#18) | Database, RabbitMQ |
+| `shared` | Pure cross-module helpers (`ID_PATTERN`, `describeError`) | Domain logic, I/O, other modules |
 
-ESLint (`no-restricted-imports` in `eslint.config.mjs`) enforces these boundaries.
+ESLint (`no-restricted-imports` in `eslint.config.mjs`) enforces most of these boundaries.
 
 Error contract `scoring` → `ingestion` (#20): `scoring` throws `UnknownCurrencyError` or `TransientError` and classifies database errors by SQLSTATE itself. `ingestion` looks only at the type: `TransientError` → `.retry`, anything else → DLQ.
 

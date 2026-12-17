@@ -6,9 +6,12 @@ services:
       POSTGRES_PASSWORD: tournament
       POSTGRES_DB: tournament
     ports:
-      - "5432:5432"
+      # DECISIONS.md #19: infra ports bound to localhost only; only HTTP 3000 is exposed.
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql
+      # Runs on an empty volume only: recreate pgdata with `docker compose down -v` after role changes.
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U tournament -d tournament"]
       interval: 3s
@@ -18,8 +21,8 @@ services:
   rabbitmq:
     image: rabbitmq:4-management-alpine
     ports:
-      - "5672:5672"
-      - "15672:15672" # management UI, admin/admin (guest is disabled, DECISIONS.md #19)
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672" # management UI, admin/admin (guest is disabled, DECISIONS.md #19)
     volumes:
       - ./infra/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ./infra/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
@@ -29,21 +32,37 @@ services:
       timeout: 10s
       retries: 20
 
+  # DECISIONS.md #17: one-shot migration container using the same image and schema-owner role.
+  migrate:
+    image: bet-tournament:local
+    build: .
+    command: ["npm", "run", "db:migrate"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URL: postgres://tournament_migrator:tournament_migrator@postgres:5432/tournament
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   app:
+    image: bet-tournament:local
     build: .
     ports:
       - "3000:3000"
     environment:
       PORT: "3000"
       LOG_LEVEL: info
-      DATABASE_URL: postgres://tournament:tournament@postgres:5432/tournament
+      # DECISIONS.md #19: least-privilege role (no UPDATE/DELETE on score_entries, no DDL).
+      DATABASE_URL: postgres://tournament_app:tournament_app@postgres:5432/tournament
       RABBITMQ_URL: amqp://tournament-service:tournament-service@rabbitmq:5672
       TOURNAMENT_STARTS_AT: "2026-01-01T00:00:00Z"
       TOURNAMENT_ENDS_AT: "2028-01-01T00:00:00Z"
       CURRENCY_RATES: '{"EUR":"1.08","GBP":"1.27","BTC":"100000","ETH":"3500","USDT":"1"}'
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
 

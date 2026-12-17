@@ -23,5 +23,6 @@ EXPOSE 3000
 # Docker does not restart an unhealthy container, so a liveness check here would add nothing.
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=10 \
   CMD node -e "fetch('http://localhost:'+(process.env.PORT||3000)+'/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-# Apply migrations, then start the service.
-CMD ["sh", "-c", "node dist/db/migrate.js && node dist/main.js"]
+# Migrations run in the separate `migrate` container before `app` starts (DECISIONS.md #17).
+# Run node directly as PID 1 so SIGTERM reaches NestJS graceful shutdown handlers.
+CMD ["node", "dist/main.js"]

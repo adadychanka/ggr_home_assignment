@@ -1,9 +1,10 @@
-// Applies SQL migrations from ./drizzle. Runs before the app in the container.
+// Applies SQL migrations from ./drizzle. Runs as the separate `migrate` service before `app` (DECISIONS.md #17).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
+import { describeError } from '../shared/log-error';
 
 const migrationsFolder = join(__dirname, '..', '..', 'drizzle');
 
@@ -12,7 +13,11 @@ async function main(): Promise<void> {
     console.log('No migrations yet, skipping');
     return;
   }
-  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error('DATABASE_URL is required');
+  }
+  const pool = new Pool({ connectionString });
   try {
     await migrate(drizzle(pool), { migrationsFolder });
     console.log('Migrations applied');
@@ -22,6 +27,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error('Migration failed', err);
+  // DECISIONS.md #19: log only sanitized error details, never connection strings or query params.
+  console.error('Migration failed', describeError(err));
   process.exit(1);
 });

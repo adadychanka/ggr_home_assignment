@@ -9,11 +9,17 @@ import { BETS_EXCHANGE } from '../../src/messaging/topology';
 
 const rootDir = join(__dirname, '..', '..');
 const migrationsFolder = join(rootDir, 'drizzle');
+const postgresInitFile = join(rootDir, 'infra', 'postgres', 'init.sql');
 const rabbitConfDir = join(rootDir, 'infra', 'rabbitmq');
 
 export interface StartedPostgres {
   container: StartedPostgreSqlContainer;
+  /** Least-privilege role used by the service (DECISIONS.md #19). */
   url: string;
+  /** Schema owner role used by migrations (DECISIONS.md #17). */
+  migratorUrl: string;
+  /** Container superuser URL. */
+  adminUrl: string;
 }
 
 export interface StartedRabbit {
@@ -28,17 +34,26 @@ export interface StartedRabbit {
   stop: () => Promise<void>;
 }
 
-/** Postgres with all migrations from ./drizzle applied. */
+/** Postgres initialized with infra/postgres/init.sql and migrated as tournament_migrator (DECISIONS.md #17, #19). */
 export async function startPostgres(): Promise<StartedPostgres> {
-  const container = await new PostgreSqlContainer('postgres:18-alpine').start();
-  const url = container.getConnectionUri();
-  const pool = new Pool({ connectionString: url });
+  const container = await new PostgreSqlContainer('postgres:18-alpine')
+    .withCopyFilesToContainer([
+      { source: postgresInitFile, target: '/docker-entrypoint-initdb.d/01-init.sql' },
+    ])
+    .start();
+  const host = container.getHost();
+  const port = String(container.getMappedPort(5432));
+  const database = container.getDatabase();
+  const adminUrl = container.getConnectionUri();
+  const migratorUrl = `postgres://tournament_migrator:tournament_migrator@${host}:${port}/${database}`;
+  const url = `postgres://tournament_app:tournament_app@${host}:${port}/${database}`;
+  const pool = new Pool({ connectionString: migratorUrl });
   try {
     await migrate(drizzle(pool), { migrationsFolder });
   } finally {
     await pool.end();
   }
-  return { container, url };
+  return { container, url, migratorUrl, adminUrl };
 }
 
 /** RabbitMQ loaded with infra/rabbitmq/rabbitmq.conf and definitions.json (DECISIONS.md #19, #21). */

@@ -8,10 +8,12 @@ sys: "Турнир на ставках [Software System]" {
   class: boundary
   mq: "RabbitMQ\n[Container: exchange bets, topic]\n\nОчереди settled, rollback,\nповторы, DLQ" {class: queue}
   app: "tournament-service\n[Container: NestJS 12, Fastify]\n\nКонсьюмер событий + HTTP API" {class: container}
+  migrate: "migrate\n[Container: Drizzle]\n\nПрименяет миграции\nдо старта сервиса" {class: container}
   db: "PostgreSQL\n[Container: numeric, индексы]\n\nСтавки, журнал проводок,\nочки игроков" {class: db}
 }
 
 platform -> sys.mq: "AMQP"
 sys.mq -> sys.app: "Доставляет\n[AMQP]"
-sys.app -> sys.db: "SQL"
+sys.app -> sys.db: "SQL\n[tournament_app]"
+sys.migrate -> sys.db: "Миграции\n[tournament_migrator]"
 player -> sys.app: "GET /leaderboard\n[HTTP]"

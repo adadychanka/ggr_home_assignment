@@ -21,7 +21,7 @@ C4-схемы нарисованы в [D2](https://d2lang.com): исходник
 | PostgreSQL | Источник правды: ставки, журнал проводок, очки | Docker, healthcheck `pg_isready` |
 | RabbitMQ | Доставка событий, повторы, DLQ | Docker, management UI на 15672 |
 | `migrate` | Применяет миграции и завершается, до старта сервиса (Р17) | Docker, тот же образ, `npm run db:migrate` |
-| `producer.ts` | Генерирует сценарии для проверки | `tsx scripts/producer.ts <сценарий>` |
+| `producer.ts` | Генерирует сценарии для проверки | `npm run producer -- <сценарий>` (`tsx scripts/producer.ts`) |
 
 ## 3. Компоненты сервиса (C4, уровень 3)
 
@@ -32,9 +32,11 @@ C4-схемы нарисованы в [D2](https://d2lang.com): исходник
 | `ingestion` | Транспорт: подписка, разбор и валидация сообщения, ack/nack | Правила начисления |
 | `scoring` | Домен: конвертация, идемпотентность, отмена ставки | RabbitMQ и HTTP |
 | `leaderboard` | Снимок рейтинга раз в секунду и ответ из него | Как очки появились |
+| `messaging` | Подключение к RabbitMQ, каналы, топология, плавная остановка. На схеме не показан | `scoring`, `ingestion`, `leaderboard`, `db` |
 | `config` | Курсы валют и окно турнира, проверка при старте. Внедряется в `scoring`, на схеме не показан | — |
 | `db` | Пул соединений и схема Drizzle. Внедряется в `scoring` и `leaderboard`, на схеме не показан | Правила начисления |
 | `health` | `/health/live` и `/health/ready` (Р18) | База и RabbitMQ |
+| `shared` | Чистые хелперы (`ID_PATTERN`, `describeError`). На схеме не показан | Домен, I/O, другие модули |
 
 `scoring` не зависит от транспорта. Тесты вызывают его напрямую, а продюсер проверяет весь путь целиком.
 
@@ -139,7 +141,7 @@ stateDiagram-v2
 sequenceDiagram
   participant J as SnapshotJob
   participant DB as PostgreSQL
-  participant S as LeaderboardSnapshot (память)
+  participant S as SnapshotStore (память)
   participant L as LeaderboardController
   participant C as Клиент
   loop раз в секунду

@@ -11,11 +11,11 @@ app: "tournament-service [Container: NestJS]" {
     class: module
     settled: "SettledConsumer\n[Component]\n\nОчередь bet-settled,\nzod, ack/nack" {class: component}
     rollback: "RollbackConsumer\n[Component]\n\nОчередь bet-rollback,\nzod, ack/nack" {class: component}
+    retry: "RetryPublisher\n[Component]\n\nВременные ошибки в .retry,\nостальные в DLQ" {class: component}
   }
   scoring: "scoring" {
     class: module
-    service: "ScoringService\n[Component]\n\nSettled / rollback\nв одной транзакции" {class: component}
-    fx: "CurrencyConverter\n[Component]\n\nКурс из конфига,\ndecimal.js" {class: component}
+    service: "ScoringService\n[Component]\n\nКонвертация, decimal.js,\nsettled / rollback в транзакции" {class: component}
   }
   health: "health" {
     class: module
@@ -24,16 +24,18 @@ app: "tournament-service [Container: NestJS]" {
   leaderboard: "leaderboard" {
     class: module
     job: "SnapshotJob\n[Component]\n\nРаз в секунду\nчитает рейтинг" {class: component}
-    snapshot: "LeaderboardSnapshot\n[Component]\n\nТоп-100 и места\nв памяти" {class: component}
+    snapshot: "SnapshotStore\n[Component]\n\nТоп-100 и места\nв памяти" {class: component}
     ctrl: "LeaderboardController\n[Component]\n\nGET /leaderboard" {class: component}
   }
 }
 
-mq <-> app.ingestion.settled: "bet.settled\nкопия в .retry"
-mq <-> app.ingestion.rollback: "bet.rollback\nкопия в .retry"
+mq -> app.ingestion.settled: "bet.settled"
+mq -> app.ingestion.rollback: "bet.rollback"
+app.ingestion.settled -> app.ingestion.retry: "ошибка"
+app.ingestion.rollback -> app.ingestion.retry: "ошибка"
+app.ingestion.retry -> mq: "копия в .retry"
 app.ingestion.settled -> app.scoring.service
 app.ingestion.rollback -> app.scoring.service
-app.scoring.service -> app.scoring.fx: "в USD"
 app.scoring.service -> db: "запись"
 app.leaderboard.job -> db: "читает раз в 1 с"
 app.leaderboard.job -> app.leaderboard.snapshot: "заменяет"

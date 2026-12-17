@@ -16,7 +16,7 @@ export const ROUTING_KEYS = {
   rollback: 'bet.rollback',
 } as const;
 
-// Final names and type: a queue's name and type cannot change without deleting it (docs/roadmap.md).
+// Final names and type: a queue's name and type cannot change without deleting it (docs/tech-design.md §4).
 export const QUEUES = {
   settled: 'tournament.bet-settled',
   rollback: 'tournament.bet-rollback',

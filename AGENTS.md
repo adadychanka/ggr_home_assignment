@@ -13,7 +13,6 @@ Read what you need before changing code. The documentation is in Russian.
 | `docs/flows.md` | Main flows in plain language, with examples |
 | `docs/data-model.md` | Tables, columns, indexes, relations, constraints, grants |
 | `docs/tech-stack.md` | Why each library was chosen |
-| `docs/roadmap.md` | Implementation iterations and the mocks still in place |
 
 If a task contradicts `DECISIONS.md` or `docs/tech-design.md`, stop and ask. Never change a decision silently.
 
@@ -21,7 +20,7 @@ If a task contradicts `DECISIONS.md` or `docs/tech-design.md`, stop and ask. Nev
 
 ```bash
 npm ci                     # dependencies
-npm run start:dev          # run locally; needs `docker compose up -d postgres rabbitmq` and .env from .env.example
+npm run start:dev          # run locally; needs `docker compose up -d postgres rabbitmq`, `docker compose run --rm migrate`, and .env from .env.example
 npm run check              # typecheck + lint + format:check + test:unit + db:check
 npm run typecheck          # tsc --noEmit, covers src, test, scripts
 npm run lint               # ESLint, warnings fail too
@@ -32,7 +31,7 @@ npm run test:int           # test/**/*.int-spec.ts, Testcontainers, needs Docker
 npm test                   # everything
 npm run db:generate        # SQL migration from src/db/schema.ts into drizzle/
 npm run db:check           # fails if schema.ts has changes without a migration
-npm run producer -- normal # end-to-end check against a running stack (also `edge`)
+npm run producer -- normal # end-to-end check against a running stack (also `edge`, `burst`)
 docker compose up --build  # whole environment
 ```
 

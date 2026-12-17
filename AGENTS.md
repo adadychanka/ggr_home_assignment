@@ -20,7 +20,7 @@ If a task contradicts `DECISIONS.md` or `docs/tech-design.md`, stop and ask. Nev
 
 ```bash
 npm ci                     # dependencies
-npm run start:dev          # run locally; needs `docker compose up -d postgres rabbitmq`, `docker compose run --rm migrate`, and .env from .env.example
+npm run start:dev          # run locally; needs `docker compose up -d --wait postgres rabbitmq`, `docker compose run --rm migrate`, and .env from .env.example
 npm run check              # typecheck + lint + format:check + test:unit + db:check
 npm run typecheck          # tsc --noEmit, covers src, test, scripts
 npm run lint               # ESLint, warnings fail too

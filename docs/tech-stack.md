@@ -92,7 +92,7 @@ NestJS 12 поставляется только как ESM. Сервис соб�
 - `migrate` стартует, когда Postgres healthy. Сервис — после успешного `migrate` и healthy RabbitMQ (решение 17).
 - Всё запускается одной командой `docker compose up`.
 
-### Качество: ESLint, Prettier, TypeScript 6.0, Node 24 LTS
+### Качество: ESLint, Prettier, TypeScript 6.0, Node 24.16+ LTS
 - Стандартный набор, отдельного обоснования не требует.
 - TypeScript строже `strict`: `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns` и др.
 - ESLint: `strictTypeChecked` из typescript-eslint. Плюс правила из `AGENTS.md`, которые можно проверить автоматически: границы модулей, запрет `Number()`/`parseFloat` и `numeric` с `mode: 'number'` (решение 9), запрет `as` и `console`.

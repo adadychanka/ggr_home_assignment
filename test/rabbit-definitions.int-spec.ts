@@ -20,6 +20,14 @@ const queueInfoSchema = z.object({
 });
 type QueueInfo = z.infer<typeof queueInfoSchema>;
 
+const permissionSchema = z.object({
+  user: z.string(),
+  vhost: z.string(),
+  configure: z.string(),
+  write: z.string(),
+  read: z.string(),
+});
+
 describe('RabbitMQ definitions: policies and least-privilege users (DECISIONS.md #19, #21)', () => {
   let pg: StartedPostgres | undefined;
   let rabbit: StartedRabbit | undefined;
@@ -137,6 +145,38 @@ describe('RabbitMQ definitions: policies and least-privilege users (DECISIONS.md
     } finally {
       await conn.close().catch(() => undefined);
     }
+  });
+
+  it('enforces exact user permission regexes in definitions.json (DECISIONS.md #19)', async () => {
+    const auth = Buffer.from('admin:admin').toString('base64');
+    const res = await fetch(`${getRabbit().managementUrl}/api/vhosts/%2F/permissions`, {
+      headers: { Authorization: `Basic ${auth}` },
+    });
+    expect(res.status).toBe(200);
+    const permissions = z.array(permissionSchema).parse(await res.json());
+    const byUser = new Map(permissions.map((p) => [p.user, p]));
+
+    expect(byUser.get('tournament-service')).toEqual({
+      user: 'tournament-service',
+      vhost: '/',
+      configure: '^tournament\\.',
+      write: '^(amq\\.default|bets\\.dlx$|tournament\\.)',
+      read: '^(tournament\\.|bets(\\.dlx)?$)',
+    });
+    expect(byUser.get('bet-producer')).toEqual({
+      user: 'bet-producer',
+      vhost: '/',
+      configure: '^$',
+      write: '^bets$',
+      read: '^$',
+    });
+    expect(byUser.get('admin')).toEqual({
+      user: 'admin',
+      vhost: '/',
+      configure: '.*',
+      write: '.*',
+      read: '.*',
+    });
   });
 
   it('prevents tournament-service from publishing to bets', async () => {

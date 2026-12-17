@@ -4,7 +4,7 @@
   "private": true,
   "description": "Bet tournament service: consumes bet.settled / bet.rollback, awards points, serves leaderboard",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.16"
   },
   "scripts": {
     "build": "nest build",

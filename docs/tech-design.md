@@ -237,7 +237,7 @@ sequenceDiagram
 
 | Где | Что |
 |---|---|
-| RabbitMQ | Гость выключен. Сервис ходит как `tournament-service`: читает свои очереди и публикует только в свои `.retry`. Продюсер `bet-producer` только публикует в `bets`. Пользователи и права — в файле definitions. Брокер не принимает сообщения больше 16 КБ |
+| RabbitMQ | Гость выключен. Сервис ходит как `tournament-service`: объявляет и читает свои очереди, публикует повторы в `.retry` через `""` (`amq.default`), не может писать в `bets` (в `write` только `amq.default`, `bets.dlx` для `x-dead-letter-exchange` и `tournament.*`). Продюсер `bet-producer` только публикует в `bets`. Пользователи и права — в файле definitions. Брокер не принимает сообщения больше 16 КБ |
 | Postgres | `migrate` ходит как `tournament_migrator`, сервис — как `tournament_app`. У сервиса нет `UPDATE` и `DELETE` на `score_entries` и нет DDL. Роли создаёт init-скрипт в compose. Postgres выполняет его только на пустом volume: если `pgdata` остался от старого запуска, ролей не будет, нужен `docker compose down -v` |
 | Порты | 5432, 5672, 15672 открыты только на `127.0.0.1`. Наружу — только HTTP сервиса |
 | Валидация | `zod` ограничивает длину полей события. Сумма — не длиннее 40 символов |

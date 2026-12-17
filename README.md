@@ -34,7 +34,7 @@ docker compose up --build
 | Готов к трафику | `curl localhost:3000/health/ready` → `{"status":"ok"}` после первого снимка лидерборда, до него 503 (без лимита запросов) |
 | RabbitMQ UI | http://127.0.0.1:15672, логин `admin` / `admin` (`guest` выключен, лимит сообщения 16 КБ). Очереди `tournament.bet-settled`, `tournament.bet-rollback`, их `.retry` и `.dlq` |
 
-Проверить весь путь от события до лидерборда (нужен Node 24 и `npm ci`):
+Проверить весь путь от события до лидерборда (нужен Node 24.16+ и `npm ci`):
 
 ```bash
 npm run producer -- normal              # 200 событий bet.settled в USD для 20 новых игроков
@@ -55,12 +55,12 @@ docker compose down -v
 
 ## Локальная разработка
 
-Нужны Node 24 и Docker.
+Нужны Node 24.16+ и Docker.
 
 ```bash
 npm ci
 cp .env.example .env
-docker compose up -d postgres rabbitmq
+docker compose up -d --wait postgres rabbitmq
 docker compose run --rm migrate
 npm run start:dev
 ```

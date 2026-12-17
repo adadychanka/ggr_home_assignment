@@ -4,7 +4,8 @@ import { z } from 'zod';
 /** Plain positive decimal, no exponent or comma: "1.08", "100000". See DECISIONS.md #8. */
 const DECIMAL_RE = /^\d+(\.\d+)?$/;
 
-const currencyRates = z
+/** Shared with the producer, which must compute points with the service's rates. */
+export const currencyRates = z
   .string()
   .transform((raw, ctx) => {
     try {

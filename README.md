@@ -37,9 +37,10 @@ docker compose up --build
 ```bash
 npm run producer -- normal              # 200 событий bet.settled в USD для 20 новых игроков
 npm run producer -- normal --count 1000
+npm run producer -- edge                # дубли, rollback до и после settled, все валюты из конфига, 50 ставок одного игрока разом
 ```
 
-Продюсер публикует события в exchange `bets`, затем опрашивает `GET /leaderboard` и сверяет очки каждого игрока. Сошлись — код выхода 0, нет — список расхождений и код 1. Адреса меняются через `RABBITMQ_URL` и `API_URL`.
+Продюсер публикует события в exchange `bets`, затем опрашивает `GET /leaderboard` и сверяет очки каждого игрока. Сошлись — код выхода 0, нет — список расхождений и код 1. Адреса меняются через `RABBITMQ_URL` и `API_URL`. Сценарий `edge` считает очки по курсам из `CURRENCY_RATES`; по умолчанию они как в `docker-compose.yml`, при другом конфиге сервиса задайте ту же переменную продюсеру.
 
 Остановить и удалить данные:
 
@@ -70,4 +71,4 @@ npm run start:dev
 | `npm run typecheck` | Проверка типов |
 | `npm run db:generate` | SQL-миграция из `src/db/schema.ts` в `drizzle/` |
 | `npm run db:check` | Падает, если схему изменили без миграции |
-| `npm run producer -- normal` | Сценарий продюсера против запущенного сервиса |
+| `npm run producer -- normal`, `edge` | Сценарии продюсера против запущенного сервиса |

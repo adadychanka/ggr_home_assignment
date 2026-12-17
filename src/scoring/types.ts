@@ -24,6 +24,8 @@ export interface TournamentWindow {
 
 export type SettleResult =
   | { kind: 'settled'; points: Decimal; inTournament: boolean }
+  // DECISIONS.md #5: a rollback mark was there, stored with 0 points.
+  | { kind: 'settledAfterRollback' }
   | { kind: 'duplicate'; sameContent: boolean };
 
 export type RollbackResult =

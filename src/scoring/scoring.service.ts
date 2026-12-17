@@ -7,7 +7,13 @@ import { DB, type Db } from '../db/db.module';
 import { bets, playerScores, scoreEntries } from '../db/schema';
 import { UnknownCurrencyError } from './errors';
 import { computePoints, isInTournament } from './points';
-import type { SettledBet, SettleResult, TournamentWindow } from './types';
+import type {
+  BetRollback,
+  RollbackResult,
+  SettledBet,
+  SettleResult,
+  TournamentWindow,
+} from './types';
 
 type BetRow = typeof bets.$inferSelect;
 
@@ -86,11 +92,82 @@ export class ScoringService {
         throw new Error('bet row vanished after an insert conflict');
       }
       if (existing.settledAt === null) {
-        // DECISIONS.md #5: a settled after a rollback mark is iteration 2 (docs/roadmap.md).
-        // No rollback consumer exists yet, so no marks exist: fail loudly instead of guessing.
-        throw new Error('bet has a rollback mark: handled in iteration 2');
+        // DECISIONS.md #5: a rollback came first. Fill in every settlement field, rate included, with 0 points.
+        await tx
+          .update(bets)
+          .set({
+            playerId: bet.playerId,
+            currency: bet.currency,
+            stake: bet.stake.toFixed(),
+            winAmount: bet.winAmount.toFixed(),
+            rate: rate.toFixed(),
+            points: '0',
+            settledAt: bet.settledAt,
+            updatedAt: sql`now()`,
+          })
+          .where(eq(bets.betId, bet.betId));
+        return { kind: 'settledAfterRollback' };
       }
       return { kind: 'duplicate', sameContent: sameSettlement(existing, bet) };
+    });
+  }
+
+  /** docs/tech-design.md §6 "bet.rollback": one transaction on the same bets row as settle (DECISIONS.md #5). */
+  async rollback(event: BetRollback): Promise<RollbackResult> {
+    return this.db.transaction(async (tx): Promise<RollbackResult> => {
+      // DECISIONS.md #5: no bet yet, leave a mark. A concurrent settle of this betId waits here.
+      const inserted = await tx
+        .insert(bets)
+        .values({ betId: event.betId, rolledBackAt: event.rolledBackAt })
+        .onConflictDoNothing({ target: bets.betId })
+        .returning({ betId: bets.betId });
+      if (inserted.length > 0) {
+        return { kind: 'marked' };
+      }
+
+      const [existing] = await tx
+        .select()
+        .from(bets)
+        .where(eq(bets.betId, event.betId))
+        .for('update');
+      if (!existing) {
+        throw new Error('bet row vanished after an insert conflict');
+      }
+      if (existing.rolledBackAt !== null) {
+        // DECISIONS.md #5: already rolled back or marked, whatever rolledBackAt says.
+        return { kind: 'duplicate' };
+      }
+      if (existing.playerId === null) {
+        throw new Error('settled bet has no player');
+      }
+
+      await tx
+        .update(bets)
+        .set({ rolledBackAt: event.rolledBackAt, updatedAt: sql`now()` })
+        .where(eq(bets.betId, event.betId));
+
+      // DECISIONS.md #12: subtract the stored points, never recompute with the current rate.
+      const points = new Decimal(existing.points);
+      if (points.gt(0)) {
+        // DECISIONS.md #15: a new negative entry, the settle entry stays as it is.
+        await tx.insert(scoreEntries).values({
+          betId: event.betId,
+          playerId: existing.playerId,
+          kind: 'rollback',
+          points: points.neg().toFixed(),
+        });
+        // DECISIONS.md #6: atomic subtract, updated_at set explicitly.
+        const updated = await tx
+          .update(playerScores)
+          .set({ points: sql`${playerScores.points} - ${points.toFixed()}`, updatedAt: sql`now()` })
+          .where(eq(playerScores.playerId, existing.playerId))
+          .returning({ playerId: playerScores.playerId });
+        if (updated.length !== 1) {
+          // The settle entry created this row in the same transaction: a missing row is a bug.
+          throw new Error('player row missing for a settled bet');
+        }
+      }
+      return { kind: 'rolledBack', playerId: existing.playerId, points };
     });
   }
 }

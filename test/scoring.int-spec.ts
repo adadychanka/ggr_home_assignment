@@ -8,10 +8,10 @@ import { DbModule } from '../src/db/db.module';
 import { UnknownCurrencyError } from '../src/scoring/errors';
 import { ScoringModule } from '../src/scoring/scoring.module';
 import { ScoringService } from '../src/scoring/scoring.service';
-import type { SettledBet } from '../src/scoring/types';
+import type { RollbackResult, SettledBet } from '../src/scoring/types';
 import { expectLedgerInvariants, type StartedPostgres, startPostgres } from './support/containers';
 
-describe('ScoringService.settle', () => {
+describe('ScoringService', () => {
   let pg: StartedPostgres | undefined;
   let pool: Pool | undefined;
   let moduleRef: TestingModule | undefined;
@@ -53,6 +53,30 @@ describe('ScoringService.settle', () => {
     ).rows[0];
   const entryCount = async (betId: string): Promise<number> =>
     (await db().query('SELECT 1 FROM score_entries WHERE bet_id = $1', [betId])).rowCount ?? 0;
+
+  const entries = async (betId: string) =>
+    (
+      await db().query<{ kind: string; points: string }>(
+        'SELECT kind, points FROM score_entries WHERE bet_id = $1 ORDER BY id',
+        [betId],
+      )
+    ).rows;
+  const fullBetRow = async (betId: string) =>
+    (
+      await db().query<{
+        player_id: string | null;
+        currency: string | null;
+        stake: string | null;
+        win_amount: string | null;
+        rate: string | null;
+        points: string;
+        settled_at: Date | null;
+        rolled_back_at: Date | null;
+      }>('SELECT * FROM bets WHERE bet_id = $1', [betId])
+    ).rows[0];
+  const rolledBackAt = new Date('2026-12-16T12:00:00Z');
+  const rollback = (betId: string, at = rolledBackAt): Promise<RollbackResult> =>
+    scoring().rollback({ betId, rolledBackAt: at });
 
   beforeAll(async () => {
     pg = await startPostgres();
@@ -154,13 +178,6 @@ describe('ScoringService.settle', () => {
     expect(await entryCount(b.betId)).toBe(1);
   });
 
-  it('rejects a settled on a rollback mark until iteration 2', async () => {
-    const b = bet();
-    await db().query('INSERT INTO bets (bet_id, rolled_back_at) VALUES ($1, now())', [b.betId]);
-    await expect(scoring().settle(b)).rejects.toThrow('rollback mark');
-    expect(await entryCount(b.betId)).toBe(0);
-  });
-
   it('bumps player updated_at on a new win', async () => {
     const playerId = uniq('p');
     await scoring().settle(bet({ playerId }));
@@ -192,5 +209,191 @@ describe('ScoringService.settle', () => {
       await Promise.all(Array.from({ length: 50 }, () => scoring().settle(bet({ playerId }))));
       expect((await playerRow(playerId))?.points).toBe('5400');
     }
+  });
+  describe('rollback', () => {
+    it('rolls back a settled bet: −108 entry, player back to 0', async () => {
+      const b = bet();
+      await scoring().settle(b);
+      const result = await rollback(b.betId);
+      expect(result).toMatchObject({ kind: 'rolledBack', playerId: b.playerId });
+      expect(result.kind === 'rolledBack' && result.points.toFixed()).toBe('108');
+      expect(await entries(b.betId)).toEqual([
+        { kind: 'settle', points: '108' },
+        { kind: 'rollback', points: '-108' },
+      ]);
+      expect((await fullBetRow(b.betId))?.rolled_back_at?.toISOString()).toBe(
+        rolledBackAt.toISOString(),
+      );
+      expect((await playerRow(b.playerId))?.points).toBe('0');
+    });
+
+    it('keeps other bets of the player', async () => {
+      const playerId = uniq('p');
+      const first = bet({ playerId });
+      await scoring().settle(first);
+      await scoring().settle(bet({ playerId, winAmount: new Decimal('200') }));
+      await rollback(first.betId);
+      expect((await playerRow(playerId))?.points).toBe('216');
+    });
+
+    it('subtracts stored points after the rate changed', async () => {
+      const b = bet();
+      await scoring().settle(b);
+      // DECISIONS.md #12: config changed to EUR = 1.10 and the service restarted.
+      const previous = process.env.CURRENCY_RATES;
+      process.env.CURRENCY_RATES = '{"EUR":"1.10"}';
+      const restarted = await Test.createTestingModule({
+        imports: [
+          ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+          LoggerModule.forRoot({ pinoHttp: { level: 'silent' } }),
+          DbModule,
+          ScoringModule,
+        ],
+      }).compile();
+      process.env.CURRENCY_RATES = previous;
+      try {
+        await restarted.init();
+        const other = bet();
+        await restarted.get(ScoringService).settle(other);
+        // Guard: the restarted service really uses the new rate.
+        expect((await betRow(other.betId))?.rate).toBe('1.1');
+        await restarted.get(ScoringService).rollback({ betId: b.betId, rolledBackAt });
+      } finally {
+        await restarted.close();
+      }
+      expect(await entries(b.betId)).toEqual([
+        { kind: 'settle', points: '108' },
+        { kind: 'rollback', points: '-108' },
+      ]);
+      expect((await playerRow(b.playerId))?.points).toBe('0');
+    });
+
+    it('rolls back a lost bet without an entry or a player row', async () => {
+      const b = bet({ winAmount: new Decimal('0') });
+      await scoring().settle(b);
+      const result = await rollback(b.betId);
+      expect(result).toMatchObject({ kind: 'rolledBack' });
+      expect(result.kind === 'rolledBack' && result.points.toFixed()).toBe('0');
+      expect(await entries(b.betId)).toEqual([]);
+      expect(await playerRow(b.playerId)).toBeUndefined();
+      expect((await fullBetRow(b.betId))?.rolled_back_at).not.toBeNull();
+    });
+
+    it('rolls back an out-of-window bet without an entry', async () => {
+      const b = bet({ settledAt: new Date('2027-02-01T00:00:00Z') });
+      await scoring().settle(b);
+      expect(await rollback(b.betId)).toMatchObject({ kind: 'rolledBack' });
+      expect(await entries(b.betId)).toEqual([]);
+      expect(await playerRow(b.playerId)).toBeUndefined();
+    });
+
+    it('leaves a mark when rollback comes first', async () => {
+      const betId = uniq('b');
+      expect(await rollback(betId)).toEqual({ kind: 'marked' });
+      expect(await fullBetRow(betId)).toMatchObject({
+        player_id: null,
+        rate: null,
+        settled_at: null,
+        points: '0',
+        rolled_back_at: rolledBackAt,
+      });
+    });
+
+    it('settles on a mark with 0 points and every settlement field', async () => {
+      const b = bet();
+      await rollback(b.betId);
+      expect(await scoring().settle(b)).toEqual({ kind: 'settledAfterRollback' });
+      expect(await fullBetRow(b.betId)).toMatchObject({
+        player_id: b.playerId,
+        currency: 'EUR',
+        stake: '50',
+        win_amount: '100',
+        rate: '1.08',
+        points: '0',
+        settled_at: b.settledAt,
+        rolled_back_at: rolledBackAt,
+      });
+      expect(await entries(b.betId)).toEqual([]);
+      expect(await playerRow(b.playerId)).toBeUndefined();
+    });
+
+    it('keeps the mark when a late settled has an unknown currency', async () => {
+      const b = bet({ currency: 'DOGE' });
+      await rollback(b.betId);
+      await expect(scoring().settle(b)).rejects.toBeInstanceOf(UnknownCurrencyError);
+      expect(await fullBetRow(b.betId)).toMatchObject({ settled_at: null, rate: null });
+    });
+
+    it('ignores a second rollback of a settled bet', async () => {
+      const b = bet();
+      await scoring().settle(b);
+      await rollback(b.betId);
+      expect(await rollback(b.betId, new Date('2026-12-16T13:00:00Z'))).toEqual({
+        kind: 'duplicate',
+      });
+      expect(await entries(b.betId)).toHaveLength(2);
+      expect((await playerRow(b.playerId))?.points).toBe('0');
+      expect((await fullBetRow(b.betId))?.rolled_back_at).toEqual(rolledBackAt);
+    });
+
+    it('ignores a second rollback on a mark', async () => {
+      const betId = uniq('b');
+      await rollback(betId);
+      expect(await rollback(betId)).toEqual({ kind: 'duplicate' });
+    });
+
+    it('treats a settled after rollback as a duplicate', async () => {
+      const b = bet();
+      await scoring().settle(b);
+      await rollback(b.betId);
+      expect(await scoring().settle(b)).toEqual({ kind: 'duplicate', sameContent: true });
+      expect((await playerRow(b.playerId))?.points).toBe('0');
+    });
+
+    it('bumps player updated_at on rollback', async () => {
+      const playerId = uniq('p');
+      const first = bet({ playerId });
+      await scoring().settle(first);
+      await scoring().settle(bet({ playerId }));
+      await db().query(
+        "UPDATE player_scores SET updated_at = now() - interval '1 minute' WHERE player_id = $1",
+        [playerId],
+      );
+      const before = (await playerRow(playerId))?.updated_at;
+      await rollback(first.betId);
+      const after = (await playerRow(playerId))?.updated_at;
+      expect(after?.getTime()).toBeGreaterThan(before?.getTime() ?? Infinity);
+    });
+
+    it('ends at 0 when settled and rollback of one bet race', async () => {
+      for (let i = 0; i < 10; i++) {
+        const b = bet();
+        // Interleaved: settled and rollback calls alternate, all in flight at once.
+        await Promise.all(
+          Array.from({ length: 20 }, (_, n) =>
+            n % 2 === 0 ? scoring().settle(b) : rollback(b.betId),
+          ),
+        );
+        const row = await fullBetRow(b.betId);
+        expect(row?.settled_at).not.toBeNull();
+        expect(row?.rolled_back_at).not.toBeNull();
+        const kinds = (await entries(b.betId)).map((e) => e.kind);
+        expect(kinds.filter((k) => k === 'settle').length).toBeLessThanOrEqual(1);
+        expect(kinds.filter((k) => k === 'rollback').length).toBeLessThanOrEqual(1);
+        expect((await playerRow(b.playerId))?.points ?? '0').toBe('0');
+      }
+    });
+
+    it('subtracts once for 20 parallel rollbacks', async () => {
+      for (let i = 0; i < 10; i++) {
+        const b = bet();
+        await scoring().settle(b);
+        const results = await Promise.all(Array.from({ length: 20 }, () => rollback(b.betId)));
+        expect(results.filter((r) => r.kind === 'rolledBack')).toHaveLength(1);
+        expect(results.filter((r) => r.kind === 'duplicate')).toHaveLength(19);
+        expect((await entries(b.betId)).filter((e) => e.kind === 'rollback')).toHaveLength(1);
+        expect((await playerRow(b.playerId))?.points).toBe('0');
+      }
+    });
   });
 });

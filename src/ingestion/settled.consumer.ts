@@ -51,6 +51,10 @@ export class SettledConsumer {
             this.logger.debug({ betId, playerId, points: result.points.toFixed() }, 'Bet settled');
           }
           return undefined;
+        case 'settledAfterRollback':
+          // DECISIONS.md #5: the bet was rolled back before it was settled.
+          this.logger.info({ betId, playerId }, 'Bet settled after a rollback, 0 points');
+          return undefined;
         case 'duplicate':
           if (!result.sameContent) {
             // DECISIONS.md #8: duplicate with other content is ignored, but someone should look.

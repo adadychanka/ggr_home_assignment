@@ -1,6 +1,7 @@
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
+import { configureHttp } from '../src/http';
 import { dlqName, QUEUES, retryName } from '../src/messaging/topology';
 import {
   type StartedPostgres,
@@ -35,6 +36,7 @@ describe('App (smoke)', () => {
     const { AppModule } = await import('../src/app.module.js');
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    await configureHttp(app);
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   });

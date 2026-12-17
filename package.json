@@ -25,6 +25,7 @@
     "producer": "tsx scripts/producer.ts"
   },
   "dependencies": {
+    "@fastify/rate-limit": "^11.3.0",
     "@golevelup/nestjs-rabbitmq": "^9.3.0",
     "@nestjs/common": "^12.7.2",
     "@nestjs/config": "^12.1.1",

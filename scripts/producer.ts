@@ -1,8 +1,9 @@
 // Test producer: publishes bet events like the betting platform would and checks the result through the API.
 // Usage: npm run producer -- normal [--count 200]
 //        npm run producer -- edge
+//        npm run producer -- burst [--count 5000] [--players 100]
 // Env: RABBITMQ_URL (default amqp://bet-producer:bet-producer@localhost:5672), API_URL (default http://localhost:3000),
-//      CURRENCY_RATES for edge (default: the value in docker-compose.yml; must match the service's config).
+//      CURRENCY_RATES for edge/burst (default: the value in docker-compose.yml; must match the service's config).
 import { randomInt, randomUUIDv7 } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { type ConfirmChannel, connect } from 'amqplib';
@@ -16,11 +17,17 @@ import {
   settledEventSchema,
 } from '../src/ingestion/events';
 import { BETS_EXCHANGE, ROUTING_KEYS } from '../src/messaging/topology';
+import { buildBurst, DEFAULT_BURST_COUNT, DEFAULT_BURST_PLAYERS } from './burst';
 
 const RABBITMQ_URL = process.env.RABBITMQ_URL ?? 'amqp://bet-producer:bet-producer@localhost:5672';
 const API_URL = process.env.API_URL ?? 'http://localhost:3000';
 const PLAYERS = 20;
 const WAIT_MS = 15_000;
+const PUBLISH_CHUNK = 500;
+// About 8 requests a second: stays under the 10 req/s per-IP limit enforced by DECISIONS.md #19.
+const REQUEST_GAP_MS = 120;
+const RATE_LIMIT_BACKOFF_MS = 1_000;
+const MAX_RATE_LIMIT_RETRIES = 5;
 // Same as docker-compose.yml: the producer computes expected points with the service's rates.
 const DEFAULT_RATES = '{"EUR":"1.08","GBP":"1.27","BTC":"100000","ETH":"3500","USDT":"1"}';
 
@@ -37,10 +44,12 @@ const rollbackMessage = (betId: string): Message => ({
   body: { betId, rolledBackAt: new Date().toISOString() },
 });
 
-interface Me {
-  position: number | null;
-  points: string;
-}
+const leaderboardBodySchema = z.object({
+  top: z.array(z.object({ playerId: z.string(), points: z.string() })),
+  me: z.object({ position: z.number().nullable(), points: z.string() }).optional(),
+});
+
+type LeaderboardSnapshotBody = z.infer<typeof leaderboardBodySchema>;
 
 /** Scenario "normal": USD settled events for fresh players, then poll the leaderboard until points match. */
 async function normal(count: number): Promise<boolean> {
@@ -139,8 +148,15 @@ async function edge(): Promise<boolean> {
   return publishAndCheck([early, messages], expected);
 }
 
+/** Scenario "burst": 5000 settled events across fresh players and all configured currencies (DECISIONS.md #3). */
+async function burst(count: number, players: number): Promise<boolean> {
+  const rates = currencyRates.parse(process.env.CURRENCY_RATES ?? DEFAULT_RATES);
+  const { events, expected } = buildBurst({ count, players, rates });
+  return publishAndCheck([events.map(settledMessage)], expected);
+}
+
 /**
- * Publishes the batches in order, a second apart, with confirms,
+ * Publishes the batches in order, a second apart, with chunked confirms and drain backpressure,
  * then polls the leaderboard until each player's points match.
  */
 async function publishAndCheck(
@@ -148,63 +164,103 @@ async function publishAndCheck(
   expected: Map<string, Decimal>,
 ): Promise<boolean> {
   const messages = batches.flat();
+  const startedAt = Date.now();
   const connection = await connect(RABBITMQ_URL);
   try {
     const channel = await connection.createConfirmChannel();
     for (const [i, batch] of batches.entries()) {
       if (i > 0) await sleep(1000);
-      publishBatch(channel, batch);
-      await channel.waitForConfirms();
+      await publishBatch(channel, batch);
     }
-    console.log(`Published ${String(messages.length)} events for ${String(expected.size)} players`);
+    const publishMs = Date.now() - startedAt;
+    console.log(
+      `Published ${String(messages.length)} events for ${String(expected.size)} players in ${String(publishMs)} ms`,
+    );
   } finally {
     await connection.close();
   }
 
   const players = [...expected.keys()];
   const pending = new Set(players);
-  const deadline = Date.now() + WAIT_MS;
+  const waitMs = Math.max(WAIT_MS, messages.length * 10 + expected.size * 250);
+  const deadline = Date.now() + waitMs;
+
   while (pending.size > 0 && Date.now() < deadline) {
     for (const playerId of [...pending]) {
-      const me = await fetchMe(playerId);
-      if (me?.points === wanted(expected, playerId)) pending.delete(playerId);
-      // About 8 requests a second: stays under the per-IP limit planned in DECISIONS.md #19.
-      await sleep(120);
+      if (!pending.has(playerId) || Date.now() >= deadline) continue;
+      const body = await fetchLeaderboard(playerId);
+      if (body) {
+        for (const entry of body.top) {
+          if (pending.has(entry.playerId) && entry.points === wanted(expected, entry.playerId)) {
+            pending.delete(entry.playerId);
+          }
+        }
+        if (body.me?.points === wanted(expected, playerId)) pending.delete(playerId);
+      }
+      await sleep(REQUEST_GAP_MS);
     }
   }
 
+  const matchedAt = Date.now();
   if (pending.size === 0) {
     // Wait one snapshot interval so trailing duplicates and rollbacks have landed, then re-check every player.
     await sleep(1200);
+    const verified = new Set<string>();
+    const topBody = await fetchLeaderboard();
+    await sleep(REQUEST_GAP_MS);
+    if (topBody) {
+      for (const entry of topBody.top) {
+        if (!expected.has(entry.playerId)) continue;
+        if (entry.points === wanted(expected, entry.playerId)) verified.add(entry.playerId);
+        else pending.add(entry.playerId);
+      }
+    }
     for (const playerId of players) {
-      const me = await fetchMe(playerId);
-      if (me?.points !== wanted(expected, playerId)) pending.add(playerId);
-      await sleep(120);
+      if (verified.has(playerId) || pending.has(playerId)) continue;
+      const body = await fetchLeaderboard(playerId);
+      if (body?.me?.points !== wanted(expected, playerId)) pending.add(playerId);
+      await sleep(REQUEST_GAP_MS);
     }
   }
 
   if (pending.size === 0) {
-    console.log(`OK: points of all ${String(players.length)} players match`);
+    const elapsedSec = Math.max((matchedAt - startedAt) / 1000, 0.001);
+    const rate = Math.round(messages.length / elapsedSec);
+    console.log(
+      `OK: points of all ${String(players.length)} players match (${String(messages.length)} events in ${elapsedSec.toFixed(2)} s, ~${String(rate)} events/s)`,
+    );
     return true;
   }
   for (const playerId of pending) {
-    const me = await fetchMe(playerId);
+    const body = await fetchLeaderboard(playerId);
     console.log(
-      `MISMATCH ${playerId}: expected ${wanted(expected, playerId)}, got ${me?.points ?? 'no answer'}`,
+      `MISMATCH ${playerId}: expected ${wanted(expected, playerId)}, got ${body?.me?.points ?? 'no answer'}`,
     );
+    await sleep(REQUEST_GAP_MS);
   }
   return false;
 }
 
-function publishBatch(channel: ConfirmChannel, batch: Message[]): void {
-  for (const message of batch) {
-    // The producer sends only what the service accepts.
-    if (message.routingKey === ROUTING_KEYS.settled) settledEventSchema.parse(message.body);
-    else rollbackEventSchema.parse(message.body);
-    channel.publish(BETS_EXCHANGE, message.routingKey, Buffer.from(JSON.stringify(message.body)), {
-      persistent: true,
-      contentType: 'application/json',
-    });
+async function publishBatch(channel: ConfirmChannel, batch: Message[]): Promise<void> {
+  for (let i = 0; i < batch.length; i += PUBLISH_CHUNK) {
+    const chunk = batch.slice(i, i + PUBLISH_CHUNK);
+    for (const message of chunk) {
+      // The producer sends only what the service accepts.
+      if (message.routingKey === ROUTING_KEYS.settled) settledEventSchema.parse(message.body);
+      else rollbackEventSchema.parse(message.body);
+      const ok = channel.publish(
+        BETS_EXCHANGE,
+        message.routingKey,
+        Buffer.from(JSON.stringify(message.body)),
+        { persistent: true, contentType: 'application/json' },
+      );
+      if (!ok) {
+        await new Promise<void>((resolve) => {
+          channel.once('drain', resolve);
+        });
+      }
+    }
+    await channel.waitForConfirms();
   }
 }
 
@@ -214,18 +270,23 @@ const randomAmount = (): string => new Decimal(randomInt(1, 100_000)).div(100).t
 const wanted = (expected: Map<string, Decimal>, playerId: string): string =>
   (expected.get(playerId) ?? new Decimal(0)).toFixed(2, Decimal.ROUND_DOWN);
 
-async function fetchMe(playerId: string): Promise<Me | undefined> {
-  const res = await fetch(`${API_URL}/leaderboard`, { headers: { 'X-Player-Id': playerId } });
-  if (!res.ok) return undefined;
-  const body: unknown = await res.json();
-  if (typeof body !== 'object' || body === null || !('me' in body)) return undefined;
-  const { me } = body;
-  if (typeof me !== 'object' || me === null || !('points' in me) || typeof me.points !== 'string')
-    return undefined;
-  return {
-    position: 'position' in me && typeof me.position === 'number' ? me.position : null,
-    points: me.points,
-  };
+async function fetchLeaderboard(playerId?: string): Promise<LeaderboardSnapshotBody | undefined> {
+  const headers = playerId ? { 'X-Player-Id': playerId } : undefined;
+  for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt += 1) {
+    const res = await fetch(`${API_URL}/leaderboard`, headers ? { headers } : undefined);
+    if (res.status === 429) {
+      await sleep(RATE_LIMIT_BACKOFF_MS);
+      continue;
+    }
+    if (!res.ok) return undefined;
+    return parseLeaderboardBody(await res.json());
+  }
+  return undefined;
+}
+
+function parseLeaderboardBody(body: unknown): LeaderboardSnapshotBody | undefined {
+  const parsed = leaderboardBodySchema.safeParse(body);
+  return parsed.success ? parsed.data : undefined;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -233,17 +294,35 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { count: { type: 'string', default: '200' } },
+    options: {
+      count: { type: 'string' },
+      players: { type: 'string', default: String(DEFAULT_BURST_PLAYERS) },
+    },
   });
   const [scenario] = positionals;
   let ok: boolean;
   if (scenario === 'normal') {
     // Event count, not money: a plain number is fine here.
-    ok = await normal(z.coerce.number().int().min(1).max(100_000).parse(values.count));
+    const count = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100_000)
+      .parse(values.count ?? '200');
+    ok = await normal(count);
   } else if (scenario === 'edge') {
     ok = await edge();
+  } else if (scenario === 'burst') {
+    const count = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100_000)
+      .parse(values.count ?? String(DEFAULT_BURST_COUNT));
+    const players = z.coerce.number().int().min(1).max(10_000).parse(values.players);
+    ok = await burst(count, players);
   } else {
-    throw new Error(`Unknown scenario "${scenario ?? ''}". Available: normal, edge`);
+    throw new Error(`Unknown scenario "${scenario ?? ''}". Available: normal, edge, burst`);
   }
   process.exitCode = ok ? 0 : 1;
 }

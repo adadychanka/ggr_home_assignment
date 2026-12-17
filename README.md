@@ -22,15 +22,17 @@
 docker compose up --build
 ```
 
-Поднимутся три контейнера: `postgres`, `rabbitmq`, `app`. Миграции применяются при старте `app`.
+Поднимутся четыре контейнера: `postgres`, `rabbitmq`, разовый `migrate` и `app`. `migrate` применяет миграции ролью `tournament_migrator` и завершается до старта `app`, который работает под минимальной ролью `tournament_app` (без `UPDATE`/`DELETE` на `score_entries` и без DDL). Порты Postgres (5432) и RabbitMQ (5672, 15672) привязаны только к `127.0.0.1`.
+
+> Если `pgdata` остался от старого запуска без ролей, сначала пересоздайте volume командой `docker compose down -v`.
 
 | Что | Адрес |
 |---|---|
 | Сервис | http://localhost:3000 |
-| Лидерборд | `curl -H 'X-Player-Id: p1' localhost:3000/leaderboard` |
-| Процесс жив | `curl localhost:3000/health/live` → `{"status":"ok"}` |
-| Готов к трафику | `curl localhost:3000/health/ready` → `{"status":"ok"}` после первого снимка лидерборда, до него 503 |
-| RabbitMQ UI | http://localhost:15672, логин `admin` / `admin` (`guest` выключен). Очереди `tournament.bet-settled`, `tournament.bet-rollback`, их `.retry` и `.dlq` |
+| Лидерборд | `curl -H 'X-Player-Id: p1' localhost:3000/leaderboard` (лимит 10 запросов/с на IP) |
+| Процесс жив | `curl localhost:3000/health/live` → `{"status":"ok"}` (без лимита запросов) |
+| Готов к трафику | `curl localhost:3000/health/ready` → `{"status":"ok"}` после первого снимка лидерборда, до него 503 (без лимита запросов) |
+| RabbitMQ UI | http://127.0.0.1:15672, логин `admin` / `admin` (`guest` выключен, лимит сообщения 16 КБ). Очереди `tournament.bet-settled`, `tournament.bet-rollback`, их `.retry` и `.dlq` |
 
 Проверить весь путь от события до лидерборда (нужен Node 24 и `npm ci`):
 
@@ -58,6 +60,7 @@ docker compose down -v
 npm ci
 cp .env.example .env
 docker compose up -d postgres rabbitmq
+docker compose run --rm migrate
 npm run start:dev
 ```
 

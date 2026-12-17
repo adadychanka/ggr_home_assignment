@@ -72,6 +72,7 @@ describe('ScoringService', () => {
         points: string;
         settled_at: Date | null;
         rolled_back_at: Date | null;
+        updated_at: Date;
       }>('SELECT * FROM bets WHERE bet_id = $1', [betId])
     ).rows[0];
   const rolledBackAt = new Date('2026-12-16T12:00:00Z');
@@ -241,16 +242,20 @@ describe('ScoringService', () => {
       await scoring().settle(b);
       // DECISIONS.md #12: config changed to EUR = 1.10 and the service restarted.
       const previous = process.env.CURRENCY_RATES;
+      let restarted: TestingModule;
       process.env.CURRENCY_RATES = '{"EUR":"1.10"}';
-      const restarted = await Test.createTestingModule({
-        imports: [
-          ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
-          LoggerModule.forRoot({ pinoHttp: { level: 'silent' } }),
-          DbModule,
-          ScoringModule,
-        ],
-      }).compile();
-      process.env.CURRENCY_RATES = previous;
+      try {
+        restarted = await Test.createTestingModule({
+          imports: [
+            ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }),
+            LoggerModule.forRoot({ pinoHttp: { level: 'silent' } }),
+            DbModule,
+            ScoringModule,
+          ],
+        }).compile();
+      } finally {
+        process.env.CURRENCY_RATES = previous;
+      }
       try {
         await restarted.init();
         const other = bet();
@@ -350,6 +355,39 @@ describe('ScoringService', () => {
       expect((await playerRow(b.playerId))?.points).toBe('0');
     });
 
+    it('treats a second settled after a mark as a duplicate', async () => {
+      const b = bet();
+      await rollback(b.betId);
+      expect(await scoring().settle(b)).toEqual({ kind: 'settledAfterRollback' });
+      expect(await scoring().settle(b)).toEqual({ kind: 'duplicate', sameContent: true });
+      expect(await entries(b.betId)).toEqual([]);
+      expect(await playerRow(b.playerId)).toBeUndefined();
+    });
+
+    it('bumps bets.updated_at on rollback and on settled after a mark', async () => {
+      const settledFirst = bet();
+      await scoring().settle(settledFirst);
+      await db().query(
+        "UPDATE bets SET updated_at = now() - interval '1 minute' WHERE bet_id = $1",
+        [settledFirst.betId],
+      );
+      const beforeRollback = (await fullBetRow(settledFirst.betId))?.updated_at;
+      await rollback(settledFirst.betId);
+      const afterRollback = (await fullBetRow(settledFirst.betId))?.updated_at;
+      expect(afterRollback?.getTime()).toBeGreaterThan(beforeRollback?.getTime() ?? Infinity);
+
+      const markFirst = bet();
+      await rollback(markFirst.betId);
+      await db().query(
+        "UPDATE bets SET updated_at = now() - interval '1 minute' WHERE bet_id = $1",
+        [markFirst.betId],
+      );
+      const beforeSettle = (await fullBetRow(markFirst.betId))?.updated_at;
+      await scoring().settle(markFirst);
+      const afterSettle = (await fullBetRow(markFirst.betId))?.updated_at;
+      expect(afterSettle?.getTime()).toBeGreaterThan(beforeSettle?.getTime() ?? Infinity);
+    });
+
     it('bumps player updated_at on rollback', async () => {
       const playerId = uniq('p');
       const first = bet({ playerId });
@@ -368,18 +406,30 @@ describe('ScoringService', () => {
     it('ends at 0 when settled and rollback of one bet race', async () => {
       for (let i = 0; i < 10; i++) {
         const b = bet();
-        // Interleaved: settled and rollback calls alternate, all in flight at once.
-        await Promise.all(
+        // Interleaved and alternating who starts first so both commit orders are exercised.
+        const results = await Promise.all(
           Array.from({ length: 20 }, (_, n) =>
-            n % 2 === 0 ? scoring().settle(b) : rollback(b.betId),
+            (n + i) % 2 === 0 ? scoring().settle(b) : rollback(b.betId),
           ),
         );
+        const count = (kind: string): number => results.filter((r) => r.kind === kind).length;
+        const settleWon =
+          count('settled') === 1 &&
+          count('rolledBack') === 1 &&
+          count('marked') === 0 &&
+          count('settledAfterRollback') === 0;
+        const markWon =
+          count('marked') === 1 &&
+          count('settledAfterRollback') === 1 &&
+          count('settled') === 0 &&
+          count('rolledBack') === 0;
+        expect(settleWon || markWon).toBe(true);
+        expect(count('duplicate')).toBe(18);
         const row = await fullBetRow(b.betId);
         expect(row?.settled_at).not.toBeNull();
         expect(row?.rolled_back_at).not.toBeNull();
         const kinds = (await entries(b.betId)).map((e) => e.kind);
-        expect(kinds.filter((k) => k === 'settle').length).toBeLessThanOrEqual(1);
-        expect(kinds.filter((k) => k === 'rollback').length).toBeLessThanOrEqual(1);
+        expect(kinds).toEqual(settleWon ? ['settle', 'rollback'] : []);
         expect((await playerRow(b.playerId))?.points ?? '0').toBe('0');
       }
     });

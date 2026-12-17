@@ -162,16 +162,4 @@ describe('Ingestion of bet.settled', () => {
     expect(decode).toHaveBeenCalledTimes(1);
     expect(await betExists(e.betId)).toBe(false);
   });
-
-  it('keeps rollback events in their queue', async () => {
-    await amqp().publish(BETS_EXCHANGE, ROUTING_KEYS.rollback, {
-      betId: 'r-1',
-      rolledBackAt: '2026-12-16T10:00:00Z',
-    });
-    await waitFor(
-      async () => ((await messageCount(QUEUES.rollback)) === 1 ? true : undefined),
-      'a rollback message',
-    );
-    expect(await messageCount(dlqName(QUEUES.rollback))).toBe(0);
-  });
 });

@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { z } from 'zod';
-import type { SettledBet } from '../scoring/types';
+import type { BetRollback, SettledBet } from '../scoring/types';
 import { ID_PATTERN } from '../shared/ids';
 
 /** DECISIONS.md #8, #19: plain decimal string, no exponent or comma, at most 40 characters. */
@@ -30,18 +30,37 @@ export const settledEventSchema = z
 
 export type SettledEventPayload = z.input<typeof settledEventSchema>;
 
-export type DecodeResult =
-  { ok: true; bet: SettledBet } | { ok: false; reason: string; betId: string | undefined };
+/** DECISIONS.md #5: rollback carries only betId and rolledBackAt. Unknown fields are dropped (#11). */
+export const rollbackEventSchema = z
+  .object({
+    betId: id,
+    rolledBackAt: z.iso.datetime({ offset: true }).transform((s) => new Date(s)),
+  })
+  .transform((e): BetRollback => e);
 
-/** Parses and validates a raw message body. Never throws: a broken event goes to the DLQ (DECISIONS.md #8). */
-export function decodeSettled(raw: Buffer): DecodeResult {
+export type RollbackEventPayload = z.input<typeof rollbackEventSchema>;
+
+export type DecodeResult<T> =
+  { ok: true; bet: T } | { ok: false; reason: string; betId: string | undefined };
+
+/** Parses and validates a raw bet.settled body. Never throws: a broken event goes to the DLQ (DECISIONS.md #8). */
+export function decodeSettled(raw: Buffer): DecodeResult<SettledBet> {
+  return decode(settledEventSchema, raw);
+}
+
+/** Parses and validates a raw bet.rollback body. Never throws (DECISIONS.md #8). */
+export function decodeRollback(raw: Buffer): DecodeResult<BetRollback> {
+  return decode(rollbackEventSchema, raw);
+}
+
+function decode<T>(schema: z.ZodType<T>, raw: Buffer): DecodeResult<T> {
   let body: unknown;
   try {
     body = JSON.parse(raw.toString('utf8'));
   } catch {
     return { ok: false, reason: 'body is not valid JSON', betId: undefined };
   }
-  const parsed = settledEventSchema.safeParse(body);
+  const parsed = schema.safeParse(body);
   if (parsed.success) {
     return { ok: true, bet: parsed.data };
   }

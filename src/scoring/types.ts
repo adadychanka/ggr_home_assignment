@@ -10,6 +10,12 @@ export interface SettledBet {
   settledAt: Date;
 }
 
+/** A validated bet.rollback event (DECISIONS.md #5). */
+export interface BetRollback {
+  betId: string;
+  rolledBackAt: Date;
+}
+
 /** DECISIONS.md #2: a bet counts when settledAt is in [startsAt, endsAt). */
 export interface TournamentWindow {
   startsAt: Date;
@@ -19,3 +25,11 @@ export interface TournamentWindow {
 export type SettleResult =
   | { kind: 'settled'; points: Decimal; inTournament: boolean }
   | { kind: 'duplicate'; sameContent: boolean };
+
+export type RollbackResult =
+  // DECISIONS.md #5: rollback before settled leaves a mark.
+  | { kind: 'marked' }
+  // DECISIONS.md #12: points are the stored bets.points, may be 0.
+  | { kind: 'rolledBack'; playerId: string; points: Decimal }
+  // Already rolled back or already marked.
+  | { kind: 'duplicate' };

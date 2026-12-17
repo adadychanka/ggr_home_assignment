@@ -101,10 +101,6 @@ async function edge(): Promise<boolean> {
   };
 
   for (const playerId of players) {
-    const win = bet(playerId);
-    messages.push(settledMessage(win));
-    counts(win);
-
     // Same bet three times, the last one with amounts written differently (DECISIONS.md #8).
     const dup = bet(playerId);
     const rewritten = { ...dup, stake: `${dup.stake}0`, winAmount: `${dup.winAmount}0` };
@@ -127,6 +123,11 @@ async function edge(): Promise<boolean> {
 
     const lost = bet(playerId, '0');
     messages.push(settledMessage(lost), rollbackMessage(lost.betId));
+
+    // Published after the edge cases so the expected score is only reached once they are ahead in the queue.
+    const win = bet(playerId);
+    messages.push(settledMessage(win));
+    counts(win);
   }
   // Parallel events of one player: the atomic add must not lose any of them (DECISIONS.md #6).
   for (let i = 0; i < 50; i++) {
@@ -168,6 +169,16 @@ async function publishAndCheck(
       const me = await fetchMe(playerId);
       if (me?.points === wanted(expected, playerId)) pending.delete(playerId);
       // About 8 requests a second: stays under the per-IP limit planned in DECISIONS.md #19.
+      await sleep(120);
+    }
+  }
+
+  if (pending.size === 0) {
+    // Wait one snapshot interval so trailing duplicates and rollbacks have landed, then re-check every player.
+    await sleep(1200);
+    for (const playerId of players) {
+      const me = await fetchMe(playerId);
+      if (me?.points !== wanted(expected, playerId)) pending.add(playerId);
       await sleep(120);
     }
   }

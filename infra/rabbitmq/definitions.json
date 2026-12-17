@@ -1,0 +1,96 @@
+{
+  "rabbit_version": "4.0.0",
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "users": [
+    {
+      "name": "tournament-service",
+      "password_hash": "Oy30TUc6/ScUFj4wtw4Mt85N5dm3No+gj285h5ikCM5k/vvp",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "bet-producer",
+      "password_hash": "3yVEqH3WOkuWfxzMlZK9SF6uSul39GGseR7PUfzSOLYZTY1D",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "admin",
+      "password_hash": "6tUaBr7YefO/mk39ChJoHX5bvRD4idPGJGAUqU5BGTNGs6Tf",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ["administrator"]
+    }
+  ],
+  "permissions": [
+    {
+      "user": "tournament-service",
+      "vhost": "/",
+      "configure": "^tournament\\.",
+      "write": "^(amq\\.default|bets\\.dlx$|tournament\\.)",
+      "read": "^(tournament\\.|bets(\\.dlx)?$)"
+    },
+    {
+      "user": "bet-producer",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^bets$",
+      "read": "^$"
+    },
+    {
+      "user": "admin",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "bets",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "bets.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "vhost": "/",
+      "name": "tournament-main",
+      "pattern": "^tournament\\.bet-(settled|rollback)$",
+      "apply-to": "quorum_queues",
+      "priority": 0,
+      "definition": {
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish",
+        "delivery-limit": 20
+      }
+    },
+    {
+      "vhost": "/",
+      "name": "tournament-retry",
+      "pattern": "^tournament\\.bet-(settled|rollback)\\.retry$",
+      "apply-to": "quorum_queues",
+      "priority": 0,
+      "definition": {
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish"
+      }
+    }
+  ]
+}

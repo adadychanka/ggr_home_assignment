@@ -10,6 +10,12 @@ export const PG_POOL = Symbol('PG_POOL');
 export const DB = Symbol('DB');
 export type Db = NodePgDatabase<typeof schema>;
 
+// docs/tech-design.md §9: settled prefetch (10) + rollback prefetch (5) + snapshot & spare (2) = 17.
+export const PG_POOL_MAX = 17;
+// DECISIONS.md #20: bound connect wait and hung queries so failures surface as TransientError within shutdown window.
+export const PG_CONNECTION_TIMEOUT_MS = 5_000;
+export const PG_STATEMENT_TIMEOUT_MS = 5_000;
+
 @Global()
 @Module({
   providers: [
@@ -17,7 +23,12 @@ export type Db = NodePgDatabase<typeof schema>;
       provide: PG_POOL,
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) =>
-        new Pool({ connectionString: config.get('DATABASE_URL', { infer: true }) }),
+        new Pool({
+          connectionString: config.get('DATABASE_URL', { infer: true }),
+          max: PG_POOL_MAX,
+          connectionTimeoutMillis: PG_CONNECTION_TIMEOUT_MS,
+          statement_timeout: PG_STATEMENT_TIMEOUT_MS,
+        }),
     },
     {
       provide: DB,

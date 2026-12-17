@@ -35,6 +35,18 @@ export const PREFETCH = {
 } as const;
 
 export const dlqName = (queue: string): string => `${queue}.dlq`;
+export const retryName = (queue: string): string => `${queue}.retry`;
+
+// DECISIONS.md #16: 5 s delay, up to 60 retries (~5 min) before DLQ.
+export const RETRY_TTL_MS = 5_000;
+export const MAX_RETRY_ATTEMPTS = 60;
+export const ATTEMPT_HEADER = 'x-attempt';
+
+export const RETRY_OPTIONS = Symbol('RETRY_OPTIONS');
+export interface RetryOptions {
+  ttlMs: number;
+  maxAttempts: number;
+}
 
 // DECISIONS.md #21: at-least-once dead-lettering works only on quorum queues.
 const QUORUM = { 'x-queue-type': 'quorum' } as const;
@@ -47,9 +59,15 @@ export const mainQueueOptions = (routingKey: string): QueueOptions => ({
   deadLetterRoutingKey: routingKey,
 });
 
+// DECISIONS.md #19: exchanges are declared in infra/rabbitmq/definitions.json; tournament-service only checks them.
 export const exchanges: RabbitMQExchangeConfig[] = [
-  { name: BETS_EXCHANGE, type: 'topic', options: { durable: true } },
-  { name: BETS_DLX, type: 'direct', options: { durable: true } },
+  {
+    name: BETS_EXCHANGE,
+    type: 'topic',
+    createExchangeIfNotExists: false,
+    options: { durable: true },
+  },
+  { name: BETS_DLX, type: 'direct', createExchangeIfNotExists: false, options: { durable: true } },
 ];
 
 const mainQueue = (name: string, routingKey: string): RabbitMQQueueConfig => ({
@@ -59,6 +77,18 @@ const mainQueue = (name: string, routingKey: string): RabbitMQQueueConfig => ({
   options: mainQueueOptions(routingKey),
 });
 
+// DECISIONS.md #16: TTL expires and dead-letters via default exchange "" straight back to the main queue.
+const retryQueue = (name: string, ttlMs: number): RabbitMQQueueConfig => ({
+  name: retryName(name),
+  options: {
+    durable: true,
+    arguments: QUORUM,
+    messageTtl: ttlMs,
+    deadLetterExchange: '',
+    deadLetterRoutingKey: name,
+  },
+});
+
 const deadLetterQueue = (name: string, routingKey: string): RabbitMQQueueConfig => ({
   name: dlqName(name),
   exchange: BETS_DLX,
@@ -66,9 +96,13 @@ const deadLetterQueue = (name: string, routingKey: string): RabbitMQQueueConfig 
   options: { durable: true, arguments: QUORUM },
 });
 
-export const queues: RabbitMQQueueConfig[] = [
+export const buildQueues = (retryTtlMs: number = RETRY_TTL_MS): RabbitMQQueueConfig[] => [
   mainQueue(QUEUES.settled, ROUTING_KEYS.settled),
+  retryQueue(QUEUES.settled, retryTtlMs),
   deadLetterQueue(QUEUES.settled, ROUTING_KEYS.settled),
   mainQueue(QUEUES.rollback, ROUTING_KEYS.rollback),
+  retryQueue(QUEUES.rollback, retryTtlMs),
   deadLetterQueue(QUEUES.rollback, ROUTING_KEYS.rollback),
 ];
+
+export const queues: RabbitMQQueueConfig[] = buildQueues();

@@ -1,18 +1,23 @@
 import { Writable } from 'node:stream';
-import { Nack } from '@golevelup/nestjs-rabbitmq';
+import { AmqpConnection, Nack } from '@golevelup/nestjs-rabbitmq';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { LoggerModule } from 'nestjs-pino';
+import { MAX_RETRY_ATTEMPTS, QUEUES, RETRY_OPTIONS, retryName } from '../messaging/topology';
+import { TransientError } from '../scoring/errors';
 import { ScoringService } from '../scoring/scoring.service';
+import { RetryPublisher } from './retry';
 import { RollbackConsumer } from './rollback.consumer';
 
-describe('RollbackConsumer logging', () => {
+describe('RollbackConsumer error handling and logging', () => {
   let moduleRef: TestingModule;
   let lines: string[];
   const rollback = jest.fn();
+  const publish = jest.fn();
 
   beforeEach(async () => {
     lines = [];
+    publish.mockReset().mockResolvedValue(true);
     const sink = new Writable({
       write(chunk: Buffer, _enc, done) {
         lines.push(chunk.toString());
@@ -21,7 +26,13 @@ describe('RollbackConsumer logging', () => {
     });
     moduleRef = await Test.createTestingModule({
       imports: [LoggerModule.forRoot({ pinoHttp: [{ level: 'info' }, sink] })],
-      providers: [RollbackConsumer, { provide: ScoringService, useValue: { rollback } }],
+      providers: [
+        RollbackConsumer,
+        RetryPublisher,
+        { provide: ScoringService, useValue: { rollback } },
+        { provide: AmqpConnection, useValue: { publish } },
+        { provide: RETRY_OPTIONS, useValue: { ttlMs: 5_000, maxAttempts: MAX_RETRY_ATTEMPTS } },
+      ],
     }).compile();
   });
 
@@ -37,7 +48,7 @@ describe('RollbackConsumer logging', () => {
     }),
   );
 
-  it('logs the database cause, not the query params, when rollback fails', async () => {
+  it('logs the database cause, not the query params, on permanent rollback failure', async () => {
     const cause = Object.assign(
       new Error('violates check constraint "player_scores_points_check"'),
       {
@@ -52,10 +63,30 @@ describe('RollbackConsumer logging', () => {
     const result = await moduleRef.get(RollbackConsumer).handle(body);
 
     expect(result).toBeInstanceOf(Nack);
+    expect(publish).not.toHaveBeenCalled();
     const log = lines.join('');
+    expect(log).toContain('"errorClass":"permanent"');
     expect(log).toContain('player_scores_points_check');
     expect(log).toContain('23514');
     expect(log).not.toContain('secret-param-777');
+    expect(log).not.toContain('sensitive-777');
+  });
+
+  it('schedules a retry and acks on TransientError', async () => {
+    const cause = Object.assign(new Error('query canceled'), { code: '57014' });
+    rollback.mockRejectedValueOnce(new TransientError('Transient database error', { cause }));
+
+    const result = await moduleRef.get(RollbackConsumer).handle(body);
+
+    expect(result).toBeUndefined();
+    expect(publish).toHaveBeenCalledWith('', retryName(QUEUES.rollback), body, {
+      persistent: true,
+      contentType: undefined,
+      headers: { 'x-attempt': 1 },
+    });
+    const log = lines.join('');
+    expect(log).toContain('"errorClass":"transient"');
+    expect(log).toContain('57014');
     expect(log).not.toContain('sensitive-777');
   });
 });

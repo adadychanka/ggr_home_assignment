@@ -1,7 +1,7 @@
 // Test producer: publishes bet events like the betting platform would and checks the result through the API.
 // Usage: npm run producer -- normal [--count 200]
 //        npm run producer -- edge
-// Env: RABBITMQ_URL (default amqp://guest:guest@localhost:5672), API_URL (default http://localhost:3000),
+// Env: RABBITMQ_URL (default amqp://bet-producer:bet-producer@localhost:5672), API_URL (default http://localhost:3000),
 //      CURRENCY_RATES for edge (default: the value in docker-compose.yml; must match the service's config).
 import { randomInt, randomUUIDv7 } from 'node:crypto';
 import { parseArgs } from 'node:util';
@@ -17,7 +17,7 @@ import {
 } from '../src/ingestion/events';
 import { BETS_EXCHANGE, ROUTING_KEYS } from '../src/messaging/topology';
 
-const RABBITMQ_URL = process.env.RABBITMQ_URL ?? 'amqp://guest:guest@localhost:5672';
+const RABBITMQ_URL = process.env.RABBITMQ_URL ?? 'amqp://bet-producer:bet-producer@localhost:5672';
 const API_URL = process.env.API_URL ?? 'http://localhost:3000';
 const PLAYERS = 20;
 const WAIT_MS = 15_000;

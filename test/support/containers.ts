@@ -1,15 +1,31 @@
 import { join } from 'node:path';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { RabbitMQContainer, type StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
+import { type ChannelModel, type ConfirmChannel, connect } from 'amqplib';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
+import { BETS_EXCHANGE } from '../../src/messaging/topology';
 
-const migrationsFolder = join(__dirname, '..', '..', 'drizzle');
+const rootDir = join(__dirname, '..', '..');
+const migrationsFolder = join(rootDir, 'drizzle');
+const rabbitConfDir = join(rootDir, 'infra', 'rabbitmq');
 
 export interface StartedPostgres {
   container: StartedPostgreSqlContainer;
   url: string;
+}
+
+export interface StartedRabbit {
+  container: StartedRabbitMQContainer;
+  serviceUrl: string;
+  producerUrl: string;
+  adminUrl: string;
+  guestUrl: string;
+  managementUrl: string;
+  /** Publishes to `bets` as bet-producer and awaits broker confirm (DECISIONS.md #19). */
+  publish: (routingKey: string, body: Buffer | object) => Promise<void>;
+  stop: () => Promise<void>;
 }
 
 /** Postgres with all migrations from ./drizzle applied. */
@@ -25,8 +41,47 @@ export async function startPostgres(): Promise<StartedPostgres> {
   return { container, url };
 }
 
-export function startRabbit(): Promise<StartedRabbitMQContainer> {
-  return new RabbitMQContainer('rabbitmq:4-management-alpine').start();
+/** RabbitMQ loaded with infra/rabbitmq/rabbitmq.conf and definitions.json (DECISIONS.md #19, #21). */
+export async function startRabbit(): Promise<StartedRabbit> {
+  const container = await new RabbitMQContainer('rabbitmq:4-management-alpine')
+    .withCopyFilesToContainer([
+      { source: join(rabbitConfDir, 'rabbitmq.conf'), target: '/etc/rabbitmq/rabbitmq.conf' },
+      { source: join(rabbitConfDir, 'definitions.json'), target: '/etc/rabbitmq/definitions.json' },
+    ])
+    .start();
+
+  const host = container.getHost();
+  const amqpPort = String(container.getMappedPort(5672));
+  const mgmtPort = String(container.getMappedPort(15672));
+  const serviceUrl = `amqp://tournament-service:tournament-service@${host}:${amqpPort}`;
+  const producerUrl = `amqp://bet-producer:bet-producer@${host}:${amqpPort}`;
+  const adminUrl = `amqp://admin:admin@${host}:${amqpPort}`;
+  const guestUrl = `amqp://guest:guest@${host}:${amqpPort}`;
+  const managementUrl = `http://${host}:${mgmtPort}`;
+
+  let producerConn: ChannelModel | undefined;
+  let producerChannel: ConfirmChannel | undefined;
+
+  const publish = async (routingKey: string, body: Buffer | object): Promise<void> => {
+    if (!producerChannel) {
+      producerConn = await connect(producerUrl);
+      producerChannel = await producerConn.createConfirmChannel();
+    }
+    const payload = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    producerChannel.publish(BETS_EXCHANGE, routingKey, payload, {
+      persistent: true,
+      contentType: 'application/json',
+    });
+    await producerChannel.waitForConfirms();
+  };
+
+  const stop = async (): Promise<void> => {
+    await producerChannel?.close().catch(() => undefined);
+    await producerConn?.close().catch(() => undefined);
+    await container.stop();
+  };
+
+  return { container, serviceUrl, producerUrl, adminUrl, guestUrl, managementUrl, publish, stop };
 }
 
 /**

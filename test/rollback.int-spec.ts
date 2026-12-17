@@ -1,14 +1,14 @@
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import type { StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import { Pool } from 'pg';
 import * as events from '../src/ingestion/events';
-import { BETS_EXCHANGE, CHANNELS, dlqName, QUEUES, ROUTING_KEYS } from '../src/messaging/topology';
+import { CHANNELS, dlqName, QUEUES, ROUTING_KEYS } from '../src/messaging/topology';
 import { ScoringService } from '../src/scoring/scoring.service';
 import {
   expectLedgerInvariants,
   type StartedPostgres,
+  type StartedRabbit,
   startPostgres,
   startRabbit,
 } from './support/containers';
@@ -16,7 +16,7 @@ import { waitFor } from './support/wait';
 
 describe('Ingestion of bet.rollback', () => {
   let pg: StartedPostgres | undefined;
-  let rabbit: StartedRabbitMQContainer | undefined;
+  let rabbit: StartedRabbit | undefined;
   let pool: Pool | undefined;
   let app: NestFastifyApplication | undefined;
   let seq = 0;
@@ -42,8 +42,10 @@ describe('Ingestion of bet.rollback', () => {
   const rollback = (betId: string) => ({ betId, rolledBackAt: '2026-12-16T12:00:00Z' });
   const newBetId = (): string => `rb-${String(++seq)}`;
 
-  const publish = (routingKey: string, body: Buffer | object): Promise<boolean> =>
-    amqp().publish(BETS_EXCHANGE, routingKey, body);
+  const publish = (routingKey: string, body: Buffer | object): Promise<void> => {
+    if (!rabbit) throw new Error('rabbit is not started');
+    return rabbit.publish(routingKey, body);
+  };
 
   const betRow = async (betId: string) =>
     (
@@ -76,7 +78,7 @@ describe('Ingestion of bet.rollback', () => {
     [pg, rabbit] = await Promise.all([startPostgres(), startRabbit()]);
     pool = new Pool({ connectionString: pg.url });
     process.env.DATABASE_URL = pg.url;
-    process.env.RABBITMQ_URL = rabbit.getAmqpUrl();
+    process.env.RABBITMQ_URL = rabbit.serviceUrl;
     process.env.TOURNAMENT_STARTS_AT = '2026-12-01T00:00:00Z';
     process.env.TOURNAMENT_ENDS_AT = '2027-01-01T00:00:00Z';
     process.env.CURRENCY_RATES = '{"EUR":"1.08"}';

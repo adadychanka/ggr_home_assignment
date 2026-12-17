@@ -1,15 +1,19 @@
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import type { StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import { Pool } from 'pg';
 import type { LeaderboardResponse } from '../src/leaderboard/leaderboard.controller';
-import { type StartedPostgres, startPostgres, startRabbit } from './support/containers';
+import {
+  type StartedPostgres,
+  type StartedRabbit,
+  startPostgres,
+  startRabbit,
+} from './support/containers';
 import { waitFor } from './support/wait';
 
 describe('GET /leaderboard', () => {
   let pg: StartedPostgres | undefined;
   let pgStopped = false;
-  let rabbit: StartedRabbitMQContainer | undefined;
+  let rabbit: StartedRabbit | undefined;
   let app: NestFastifyApplication | undefined;
 
   const getApp = (): NestFastifyApplication => {
@@ -53,7 +57,7 @@ describe('GET /leaderboard', () => {
       await pool.end();
     }
     process.env.DATABASE_URL = pg.url;
-    process.env.RABBITMQ_URL = rabbit.getAmqpUrl();
+    process.env.RABBITMQ_URL = rabbit.serviceUrl;
     process.env.TOURNAMENT_STARTS_AT = '2026-12-01T00:00:00Z';
     process.env.TOURNAMENT_ENDS_AT = '2027-01-01T00:00:00Z';
     process.env.CURRENCY_RATES = '{"EUR":"1.08"}';

@@ -1,17 +1,21 @@
 import { AmqpConnection } from '@golevelup/nestjs-rabbitmq';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
-import type { StartedRabbitMQContainer } from '@testcontainers/rabbitmq';
 import { Pool } from 'pg';
 import * as events from '../src/ingestion/events';
-import { BETS_EXCHANGE, dlqName, QUEUES, ROUTING_KEYS } from '../src/messaging/topology';
+import { dlqName, QUEUES, retryName, ROUTING_KEYS } from '../src/messaging/topology';
 import { ScoringService } from '../src/scoring/scoring.service';
-import { type StartedPostgres, startPostgres, startRabbit } from './support/containers';
+import {
+  type StartedPostgres,
+  type StartedRabbit,
+  startPostgres,
+  startRabbit,
+} from './support/containers';
 import { waitFor } from './support/wait';
 
 describe('Ingestion of bet.settled', () => {
   let pg: StartedPostgres | undefined;
-  let rabbit: StartedRabbitMQContainer | undefined;
+  let rabbit: StartedRabbit | undefined;
   let pool: Pool | undefined;
   let app: NestFastifyApplication | undefined;
   let seq = 0;
@@ -36,8 +40,10 @@ describe('Ingestion of bet.settled', () => {
     ...overrides,
   });
 
-  const publishSettled = (body: Buffer | object): Promise<boolean> =>
-    amqp().publish(BETS_EXCHANGE, ROUTING_KEYS.settled, body);
+  const publishSettled = (body: Buffer | object): Promise<void> => {
+    if (!rabbit) throw new Error('rabbit is not started');
+    return rabbit.publish(ROUTING_KEYS.settled, body);
+  };
 
   const betExists = async (betId: string): Promise<boolean> =>
     ((await db().query('SELECT 1 FROM bets WHERE bet_id = $1', [betId])).rowCount ?? 0) > 0;
@@ -56,7 +62,7 @@ describe('Ingestion of bet.settled', () => {
     [pg, rabbit] = await Promise.all([startPostgres(), startRabbit()]);
     pool = new Pool({ connectionString: pg.url });
     process.env.DATABASE_URL = pg.url;
-    process.env.RABBITMQ_URL = rabbit.getAmqpUrl();
+    process.env.RABBITMQ_URL = rabbit.serviceUrl;
     process.env.TOURNAMENT_STARTS_AT = '2026-12-01T00:00:00Z';
     process.env.TOURNAMENT_ENDS_AT = '2027-01-01T00:00:00Z';
     process.env.CURRENCY_RATES = '{"EUR":"1.08"}';
@@ -77,7 +83,7 @@ describe('Ingestion of bet.settled', () => {
 
   it('declares quorum main queues and DLQs', async () => {
     if (!rabbit) throw new Error('rabbit is not started');
-    const { output } = await rabbit.exec([
+    const { output } = await rabbit.container.exec([
       'rabbitmqctl',
       'list_queues',
       '-q',
@@ -96,6 +102,7 @@ describe('Ingestion of bet.settled', () => {
     );
     for (const queue of Object.values(QUEUES)) {
       expect(types.get(queue)).toBe('quorum');
+      expect(types.get(retryName(queue))).toBe('quorum');
       expect(types.get(dlqName(queue))).toBe('quorum');
     }
   });

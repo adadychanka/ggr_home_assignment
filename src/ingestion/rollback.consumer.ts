@@ -9,13 +9,14 @@ import {
   ROUTING_KEYS,
 } from '../messaging/topology';
 import { ScoringService } from '../scoring/scoring.service';
-import { describeError } from '../shared/log-error';
 import { decodeRollback } from './events';
+import { type AmqpMessage, RetryPublisher } from './retry';
 
 @Injectable()
 export class RollbackConsumer {
   constructor(
     private readonly scoring: ScoringService,
+    private readonly retry: RetryPublisher,
     @InjectPinoLogger(RollbackConsumer.name) private readonly logger: PinoLogger,
   ) {}
 
@@ -29,7 +30,7 @@ export class RollbackConsumer {
     // Raw bytes: broken JSON must reach decodeRollback and go to the DLQ, not fail inside the library.
     deserializer: (raw: Buffer) => raw,
   })
-  async handle(raw: Buffer): Promise<Nack | undefined> {
+  async handle(raw: Buffer, msg?: AmqpMessage): Promise<Nack | undefined> {
     const decoded = decodeRollback(raw);
     if (!decoded.ok) {
       // DECISIONS.md #8, #19: reason, size and truncated betId only, never the body.
@@ -59,12 +60,16 @@ export class RollbackConsumer {
           return undefined;
       }
     } catch (err) {
-      // docs/roadmap.md iteration 1 mock: every error goes to the DLQ; retries come in iteration 3.
-      this.logger.error(
-        { betId, err: describeError(err) },
-        'Failed to process bet.rollback, event sent to DLQ',
-      );
-      return new Nack(false);
+      // DECISIONS.md #16, #20: transient errors go to .retry, permanent errors go to DLQ.
+      return this.retry.handleError({
+        queue: QUEUES.rollback,
+        eventName: 'bet.rollback',
+        raw,
+        msg,
+        err,
+        context: { betId },
+        logger: this.logger,
+      });
     }
   }
 }

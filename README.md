@@ -30,7 +30,7 @@ docker compose up --build
 | Лидерборд | `curl -H 'X-Player-Id: p1' localhost:3000/leaderboard` |
 | Процесс жив | `curl localhost:3000/health/live` → `{"status":"ok"}` |
 | Готов к трафику | `curl localhost:3000/health/ready` → `{"status":"ok"}` после первого снимка лидерборда, до него 503 |
-| RabbitMQ UI | http://localhost:15672, логин `guest` / `guest`. Очереди `tournament.bet-settled`, `tournament.bet-rollback` и их `.dlq` |
+| RabbitMQ UI | http://localhost:15672, логин `admin` / `admin` (`guest` выключен). Очереди `tournament.bet-settled`, `tournament.bet-rollback`, их `.retry` и `.dlq` |
 
 Проверить весь путь от события до лидерборда (нужен Node 24 и `npm ci`):
 
@@ -40,7 +40,7 @@ npm run producer -- normal --count 1000
 npm run producer -- edge                # дубли, rollback до и после settled, все валюты из конфига, 50 ставок одного игрока разом
 ```
 
-Продюсер публикует события в exchange `bets`, затем опрашивает `GET /leaderboard` и сверяет очки каждого игрока. Сошлись — код выхода 0, нет — список расхождений и код 1. Адреса меняются через `RABBITMQ_URL` и `API_URL`. Сценарий `edge` считает очки по курсам из `CURRENCY_RATES`; по умолчанию они как в `docker-compose.yml`, при другом конфиге сервиса задайте ту же переменную продюсеру.
+Продюсер публикует события в exchange `bets` (по умолчанию как `bet-producer` / `bet-producer`; сервис ходит как `tournament-service`), затем опрашивает `GET /leaderboard` и сверяет очки каждого игрока. Сошлись — код выхода 0, нет — список расхождений и код 1. Адреса меняются через `RABBITMQ_URL` и `API_URL`. Сценарий `edge` считает очки по курсам из `CURRENCY_RATES`; по умолчанию они как в `docker-compose.yml`, при другом конфиге сервиса задайте ту же переменную продюсеру.
 
 Остановить и удалить данные:
 

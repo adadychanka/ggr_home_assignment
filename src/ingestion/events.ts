@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import { z } from 'zod';
 import type { BetRollback, SettledBet } from '../scoring/types';
+import { CURRENCY_CODE_PATTERN } from '../shared/currency';
 import { ID_PATTERN } from '../shared/ids';
 
 /** DECISIONS.md #8, #19: plain decimal string, no exponent or comma, at most 40 characters. */
@@ -20,7 +21,7 @@ export const settledEventSchema = z
     // DECISIONS.md #7: codes are case-insensitive, rates are keyed in upper case.
     currency: z
       .string()
-      .regex(/^[A-Za-z]{3,10}$/)
+      .regex(CURRENCY_CODE_PATTERN)
       .transform((s) => s.toUpperCase()),
     stake: amount,
     winAmount: amount,

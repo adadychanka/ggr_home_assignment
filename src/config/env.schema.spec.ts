@@ -16,11 +16,26 @@ describe('validateEnv', () => {
     expect(env.CURRENCY_RATES.get('USD')?.toString()).toBe('1');
   });
 
+  it('accepts the edges of the currency code and port formats', () => {
+    const env = validateEnv({
+      ...base,
+      PORT: '65535',
+      CURRENCY_RATES: '{"abc":"1","ABCDEFGHIJ":"2"}',
+    });
+    expect(env.PORT).toBe(65535);
+    expect([...env.CURRENCY_RATES.keys()]).toEqual(['ABC', 'ABCDEFGHIJ', 'USD']);
+  });
+
   it.each([
     ['zero rate', { CURRENCY_RATES: '{"EUR":"0"}' }],
     ['exponent rate', { CURRENCY_RATES: '{"EUR":"1e5"}' }],
     ['USD in config', { CURRENCY_RATES: '{"USD":"1"}' }],
     ['broken JSON', { CURRENCY_RATES: '{EUR:1}' }],
+    ['same code in two cases', { CURRENCY_RATES: '{"eur":"1.08","EUR":"1.10"}' }],
+    ['code with a digit', { CURRENCY_RATES: '{"US1":"1.08"}' }],
+    ['empty code', { CURRENCY_RATES: '{"":"1.08"}' }],
+    ['code longer than 10 letters', { CURRENCY_RATES: '{"ABCDEFGHIJK":"1.08"}' }],
+    ['PORT above 65535', { PORT: '65536' }],
     ['start >= end', { TOURNAMENT_STARTS_AT: '2027-01-01T00:00:00Z' }],
     ['missing DATABASE_URL', { DATABASE_URL: undefined }],
   ])('rejects %s', (_, override) => {

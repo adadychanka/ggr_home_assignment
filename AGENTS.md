@@ -100,7 +100,7 @@ IMPORTANT: money and points are `decimal.js` in code and `numeric` in Postgres o
 | `config` | Env via `zod`, the service does not start on bad config | — |
 | `db` | Connection pool, Drizzle schema | Scoring rules, `messaging` |
 | `health` | `/health/live`, `/health/ready` (#18) | Database, RabbitMQ |
-| `shared` | Pure cross-module helpers (`ID_PATTERN`, `describeError`) | Domain logic, I/O, other modules |
+| `shared` | Pure cross-module helpers (`ID_PATTERN`, `CURRENCY_CODE_PATTERN`, `describeError`) | Domain logic, I/O, other modules |
 
 ESLint (`no-restricted-imports` in `eslint.config.mjs`) enforces most of these boundaries.
 

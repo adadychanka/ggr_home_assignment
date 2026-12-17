@@ -30,6 +30,8 @@ const RATE_LIMIT_BACKOFF_MS = 1_000;
 const MAX_RATE_LIMIT_RETRIES = 5;
 // Same as docker-compose.yml: the producer computes expected points with the service's rates.
 const DEFAULT_RATES = '{"EUR":"1.08","GBP":"1.27","BTC":"100000","ETH":"3500","USDT":"1"}';
+// Match src/scoring/points.ts precision: the default 20 digits would round products of long custom rates (DECISIONS.md #9).
+const Exact = Decimal.clone({ precision: 1000 });
 
 type Message =
   | { routingKey: typeof ROUTING_KEYS.settled; body: SettledEventPayload }
@@ -88,7 +90,7 @@ async function edge(): Promise<boolean> {
   const run = `run${String(Date.now())}`;
   const players = Array.from({ length: 10 }, (_, i) => `${run}-p${String(i)}`);
   const hot = `${run}-hot`;
-  const expected = new Map<string, Decimal>([...players, hot].map((p) => [p, new Decimal(0)]));
+  const expected = new Map<string, Decimal>([...players, hot].map((p) => [p, new Exact(0)]));
   // Rollbacks that must arrive first go out a second ahead: else the busy settled queue often wins anyway.
   const early: Message[] = [];
   const messages: Message[] = [];
@@ -104,9 +106,9 @@ async function edge(): Promise<boolean> {
   });
   /** The bet counts once: winAmount × rate of its currency. */
   const counts = (b: SettledEventPayload): void => {
-    const rate = rates.get(b.currency) ?? new Decimal(0);
-    const points = new Decimal(b.winAmount).times(rate);
-    expected.set(b.playerId, (expected.get(b.playerId) ?? new Decimal(0)).plus(points));
+    const rate = rates.get(b.currency) ?? new Exact(0);
+    const points = new Exact(b.winAmount).times(rate);
+    expected.set(b.playerId, (expected.get(b.playerId) ?? new Exact(0)).plus(points));
   };
 
   for (const playerId of players) {

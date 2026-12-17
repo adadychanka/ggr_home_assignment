@@ -7,3 +7,4 @@ coverage
 *.md
 docs
 test
+.superpowers

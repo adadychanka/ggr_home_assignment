@@ -29,6 +29,14 @@ const moduleBoundaries = {
   db: [
     { regex: '(^|/)(scoring|ingestion|leaderboard|health|messaging)(/|$)', message: 'db knows nothing about scoring rules' },
   ],
+  messaging: [
+    { regex: '^(drizzle-orm|pg$)', message: 'messaging only owns the RabbitMQ connection and topology' },
+    { regex: '(^|/)(scoring|ingestion|leaderboard|health|db)(/|$)', message: 'messaging only owns the RabbitMQ connection and topology' },
+  ],
+  shared: [
+    { regex: '^(drizzle-orm|pg$|@golevelup/|amqplib$|@nestjs/|node:)', message: 'shared holds pure helpers: no I/O, no framework' },
+    { regex: '(^|/)(scoring|ingestion|leaderboard|health|db|messaging|config)(/|$)', message: 'shared depends on no other module' },
+  ],
 };
 
 export default tseslint.config(

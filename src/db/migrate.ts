@@ -9,9 +9,9 @@ import { describeError } from '../shared/log-error';
 const migrationsFolder = join(__dirname, '..', '..', 'drizzle');
 
 async function main(): Promise<void> {
+  // A missing journal means a broken build: fail instead of letting `app` start on an empty database.
   if (!existsSync(join(migrationsFolder, 'meta', '_journal.json'))) {
-    console.log('No migrations yet, skipping');
-    return;
+    throw new Error(`Migration journal not found in ${migrationsFolder}`);
   }
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {

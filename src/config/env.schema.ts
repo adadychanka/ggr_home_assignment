@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
 import { z } from 'zod';
+import { CURRENCY_CODE_PATTERN } from '../shared/currency';
 
 /** Plain positive decimal, no exponent or comma: "1.08", "100000". See DECISIONS.md #8. */
 const DECIMAL_RE = /^\d+(\.\d+)?$/;
@@ -20,7 +21,20 @@ export const currencyRates = z
   .transform((rates, ctx) => {
     const result = new Map<string, Decimal>();
     for (const [rawCode, rawRate] of Object.entries(rates)) {
+      // DECISIONS.md #7: a code that events can never carry is a typo, not a rate.
+      if (!CURRENCY_CODE_PATTERN.test(rawCode)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `currency code "${rawCode}" must be 3-10 letters`,
+        });
+        continue;
+      }
       const code = rawCode.toUpperCase();
+      if (result.has(code)) {
+        // "eur" and "EUR" are one currency: refuse to pick one of two rates silently.
+        ctx.addIssue({ code: 'custom', message: `currency ${code} is set more than once` });
+        continue;
+      }
       if (code === 'USD') {
         ctx.addIssue({ code: 'custom', message: 'USD is always 1, do not set it' });
         continue;
@@ -37,7 +51,7 @@ export const currencyRates = z
 
 export const envSchema = z
   .object({
-    PORT: z.coerce.number().int().positive().default(3000),
+    PORT: z.coerce.number().int().positive().max(65535).default(3000),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     DATABASE_URL: z.url(),
     RABBITMQ_URL: z.url(),
